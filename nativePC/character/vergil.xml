@@ -14,6 +14,8 @@
     <chain path="model\game\pl030\pl030_03_03"/>  <!-- 33-38 -->
     <chain path="model\game\pl030\pl030_03_05"/>  <!-- 40-45 -->
   </coat_chains>
+  <!-- his hitboxes and hurtboxes (SE's .atk v8 / .col converted to DX9's by Albam); LMT event table 1 picks the groups -->
+  <collision atk="Collision\pl030" col="Collision\pl030" idx="Collision\pl030" dfd="Collision\pl030"/>
   <!-- his banks as SE loads them (motLoadData_1 0x12447B8 / coatMotLoadData_2); bank 0 has Dante's block layout, so
        the shared uPlayer code (jump, land, damage ...) plays his versions. Dante's banks 6-9 stay. -->
   <motion bank="0" body="motion\pl030\pl030_01" coat="motion\pl030_03\pl030_03_01"/>
