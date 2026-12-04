@@ -14,4 +14,17 @@
     <chain path="model\game\pl030\pl030_03_03"/>  <!-- 33-38 -->
     <chain path="model\game\pl030\pl030_03_05"/>  <!-- 40-45 -->
   </coat_chains>
+  <!-- his banks as SE loads them (motLoadData_1 0x12447B8 / coatMotLoadData_2); bank 0 has Dante's block layout, so
+       the shared uPlayer code (jump, land, damage ...) plays his versions. Dante's banks 6-9 stay. -->
+  <motion bank="0" body="motion\pl030\pl030_01" coat="motion\pl030_03\pl030_03_01"/>
+  <motion bank="1" body="motion\pl030\pl030_10" coat="motion\pl030_03\pl030_03_10"/>  <!-- Yamato -->
+  <motion bank="2" body="motion\pl030\pl030_06" coat="motion\pl030_03\pl030_03_06"/>  <!-- stance, lock-on strafe -->
+  <motion bank="3" body="motion\pl030\pl030_04" coat="motion\pl030_03\pl030_03_04"/>  <!-- Beowulf -->
+  <motion bank="4" body="motion\pl030\pl030_03" coat="motion\pl030_03\pl030_03_03"/>  <!-- Force Edge -->
+  <motion bank="5" body="motion\pl030\pl030_02" coat="motion\pl030_03\pl030_03_02"/>  <!-- tricks -->
+  <!-- the shared code's walk / run (1-3) are his Beowulf / DT forms; with the Yamato he walks and runs with 0x12B-0x12D
+       (SE uPlayerVergil::getWalkMotionNo / getRunMotionNo / getRunLongMotionNo) -->
+  <remap from="1" to="0x12B"/>
+  <remap from="2" to="0x12C"/>
+  <remap from="3" to="0x12D"/>
 </character>
