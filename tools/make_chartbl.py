@@ -31,7 +31,10 @@ USE = {0x202: 0x000, 0x209: 0x000, 0x210: 0x000, 0x217: 0x000, 0x221: 0x000, 0x2
 # 0x40E-0x410 / DT 0x415-0x417, air Stinger 0x454-0x456 / DT 0x458-0x45A; the air ones are past Dante's scripts and
 # crashed cCharTblMgr::update, 2026-12-05)
 FORCE_EDGE = [0x40B, 0x40D, 0x40E, 0x40F, 0x410, 0x415, 0x416, 0x417, 0x454, 0x455, 0x456, 0x458, 0x459, 0x45A,
-              0x45F, 0x460, 0x461]
+              0x45F, 0x460, 0x461,
+              0x40C, 0x457,                  # Round Trip, ground / air (roundtrip.cpp)
+              0x439, 0x43A, 0x43B, 0x43D,    # Drive's wind-up / charge / release, Over Drive (drive.cpp)
+              0x408]                         # Million Stab out of Stinger (forceedge.cpp)
 SE_WINDOWS = [0x114, 0x115, 0x116, 0x117, 0x118, 0x119, 0x126, 0x127] + list(range(0x500, 0x510)) + FORCE_EDGE
 BANK_FILES = {0: "pl030_01", 1: "pl030_10", 2: "pl030_06", 3: "pl030_04", 4: "pl030_03", 5: "pl030_02"}
 # blocks in his LMTs (pl030_01 / 10 / 06 / 04 / 03 / 02): every bank's table is grown to them up front
@@ -56,7 +59,83 @@ OVERRIDES = {
     0x506: {"runs": [[_ALL_OPEN, 51], [0, 1]]},
     0x504: {"runs": [[_WARP_BUFFER, 999]]},
     0x505: {"runs": [[_WARP_BUFFER, 999]]},
+    # The air Judgement Cut's end 0x119 (the user, 2026-12-05: "weird cancel window that doesn't let you act out of it
+    # quickly"): SE only buffers until frame 16 and shuts the trick (C_GUN), which the cut before it (0x118 from frame
+    # 10, the just cut 0x127) had open, so the trick went open -> shut -> open. Ours = the ground end 0x116's windows:
+    # buffer melee / command / jump / taunt / C_ALL with the trick open for frames 0-3, all open from 4 (42 frames).
+    0x119: {"runs": [[_bits(norm0="buffer", command="buffer", jump="buffer", taunt="buffer", gun="open", all="buffer"), 4],
+                     [_ALL_OPEN, 38], [0, 1]]},
 }
+
+
+# Ours, not SE's (the user, 2026-12-05, after "cancel windows just feel off": SE drops a press made before a window's
+# buffer opens, e.g. A2's melee before frame ~28; "from the hit"): melee (C_NORM0-2) and directional (C_COMMAND) presses
+# buffer from the frame the motion's attack hitbox comes out, when the category is shut there and its next window is
+# later. The hit = the first frame LMT event table 1 turns on a slot k whose events_params_01[k] is an attack group of
+# pl030.col (the converted SE data). Motions without one keep SE's windows. The MoveDef moves get the same rule from
+# Albam's se_movedef.py.
+EARLY_CATS = (0, 1, 2, 3)
+# not the Judgement Cut motions: a melee press during a cut charges the next one (the JDC chain), it isn't a combo press
+NO_EARLY = {0x114, 0x115, 0x116, 0x117, 0x118, 0x119, 0x126, 0x127}
+ALBAM = "E:/DMC mod stuffs/blender_addon/addons/albam"
+SE_CONVERT = "E:/DMC mod stuffs/se_convert/vergil"
+
+
+def hit_frames():
+    """{motion: the first frame of an attack .col group}"""
+    import importlib.util
+    import io
+    sys.path.insert(0, ALBAM + "/albam_vendor")
+    from kaitaistruct import KaitaiStream
+    from dmc4xml import col
+    spec = importlib.util.spec_from_file_location("lmt", ALBAM + "/engines/mtfw/structs/lmt.py")
+    lmt_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lmt_mod)
+    shapes = col.read(open(SE_CONVERT + "/Collision/pl030.col", "rb").read())
+    attack = {i for i, g in enumerate(shapes.groups) if g.flags & col.FLAG_ATTACK}
+    out = {}
+    for bank, name in BANK_FILES.items():
+        lmt = lmt_mod.Lmt(KaitaiStream(io.BytesIO(open(SE_CONVERT + "/motion/pl030/%s.lmt" % name, "rb").read())))
+        lmt._read()
+        for i, bo in enumerate(lmt.block_offsets):
+            if not bo.offset:
+                continue
+            h = bo.block_header
+            params = list(h.events_params_01)
+            frame = 0
+            for ev in h.events_01:
+                if any(ev.group_id >> k & 1 and k < len(params) and params[k] in attack for k in range(8)):
+                    out[(bank << 8) | i] = frame
+                    break
+                frame += ev.frame
+    return out
+
+
+def buffer_from_hit(group2, hit):
+    """group-2 runs with EARLY_CATS buffering from `hit` where they are shut there and open (buffer or open) later"""
+    values = []
+    for value, frames in group2["runs"]:
+        values += [value] * frames
+    if hit >= len(values):
+        return group2, []
+    changed = []
+    for c in EARLY_CATS:
+        mask = 3 << (2 * c)
+        if values[hit] & mask:
+            continue
+        t = next((f for f in range(hit + 1, len(values)) if values[f] & mask), None)
+        if t is None:
+            continue
+        for f in range(hit, t):
+            values[f] |= 1 << (2 * c)
+        changed.append("%d %d->%d" % (c, t, hit))
+    runs = []
+    for v in values:
+        if runs and runs[-1][0] == v:
+            runs[-1][1] += 1
+        else:
+            runs.append([v, 1])
+    return {"runs": runs}, changed
 
 
 def se_script(group2):
@@ -114,19 +193,24 @@ def main(src, events, dst):
             n += 1
         return n
 
-    idle = (banks[0] + u32(banks[0])) & 0xFFFFFFFF   # motion 0's script (every window open at frame 0)
+    empty = []   # one shared script that opens nothing (0xFF = end), appended on the first grow
 
     def grow(bank, count):
         """a bank's slot table with `count` slots, moved to the end of the file: Dante's tables are shorter than Vergil's
         banks (bank 4: pl030_03 has 98 blocks), and the game reads past a table's end without a check (a slot past it
         crashed cCharTblMgr::update 0x42B8F3, 2026-12-05). Slot offsets are relative to their table, so the old ones are
-        re-based; the new ones run motion 0's script until a motion gets its own."""
+        re-based; the new ones run a script that opens nothing (as reading past Dante's table happened to): the game
+        reloads a slot's script when a motion loops, after MoveDef's own was installed, and motion 0's (every window
+        open) let the mash during Force Edge's combo B loop (0x45C) start combo A, 2026-12-05."""
         old = slots(bank)
+        if not empty:
+            empty.append(len(data) - top)
+            data.append(0xFF)
         while len(data) % 4:
             data.append(0)
         table = len(data) - top
         for i in range(count):
-            target = (banks[bank] + u32(banks[bank] + 4 * i)) & 0xFFFFFFFF if i < old else idle
+            target = (banks[bank] + u32(banks[bank] + 4 * i)) & 0xFFFFFFFF if i < old else empty[0]
             data.extend(struct.pack("<I", (target - table) & 0xFFFFFFFF))
         data.extend(struct.pack("<I", 0xFFFFFFFF))
         struct.pack_into("<I", data, top + 4 * bank, table)
@@ -148,6 +232,7 @@ def main(src, events, dst):
         point(motion, script)
         print("%#05x -> script of %#05x" % (motion, use))
 
+    hits = hit_frames()
     for motion in SE_WINDOWS:
         blocks = None
         for path, b in files.items():
@@ -157,7 +242,12 @@ def main(src, events, dst):
         if not g:
             print("%#05x: no SE events, left as it is" % motion)
             continue
+        early = []
+        if motion not in OVERRIDES and motion not in NO_EARLY and motion in hits:
+            g, early = buffer_from_hit(g, hits[motion])
         script, summary = se_script(g)
+        if early:
+            print("%#05x: buffer from the hit (frame %d): %s" % (motion, hits[motion], ", ".join(early)))
         while len(data) % 4:
             data.append(0)
         off = len(data) - top

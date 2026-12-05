@@ -4,3 +4,6 @@ build/
 *.exp
 *.lib
 *.pdb
+.vs/
+__pycache__/
+*.split

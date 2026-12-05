@@ -45,7 +45,32 @@ bool __fastcall jump_begin(void* pl, void*) {
 
 // 147 checkBeforeAction (SE 224): a released Judgement Cut first (SE checkBeforeAction_DSlash), then uPlayer's (dash,
 // holy action, weapon change), without Dante's style actions
+// ours (the user, 2026-12-05: Over Drive "more likely to trick up"; then "letting you lock on"): with Force Edge on the
+// ground, a trick press (Trick Up, or with lock-on the air trick / Trick Side / Down / Forward) waits up to kOdBuffer
+// ticks for melee: Over Drive is style held + melee (command 81), and the trick took the style press on its own tick. Melee in time: Over Drive's row takes it; else the style press comes again for
+// Trick Up (0xFF lets it through)
+// Off (0): it broke SE's lock-off Drive spam tech (the user, 2026-12-05: "tech doesn't work with grace period"); SE's
+// same-frame rule stands until the tech's inputs are known. 5 was the tried value.
+constexpr uint8_t kOdBuffer = 0;
+bool od_possible(void* pl, const VergilFields* f) {
+    return held_weapon(pl) == wp::kForceEdge && api->players->is_land(pl) && !f->rt_out &&
+           at<uint32_t>(pl, pf::kAtckId) != 0x4C;
+}
+void od_buffer(void* pl, VergilFields* f) {
+    if (f->tu_delay == 0xFF) f->tu_delay = 0;   // last tick's replay wasn't taken
+    if (!f->tu_delay) return;
+    if (at<uint32_t>(pl, pf::kBtnTrg) & 1) {    // melee: Over Drive's row (style still held) gets it this tick
+        f->tu_delay = 0;
+        return;
+    }
+    if (++f->tu_delay > kOdBuffer) {
+        f->tu_delay = 0xFF;
+        at<uint32_t>(pl, pf::kBtnTrg) |= 0x200;
+    }
+}
+
 bool __fastcall before_action(void* pl, void*) {
+    if (VergilFields* f = fields_of(pl)) od_buffer(pl, f);
     weapon_change(pl);   // before the base's checkWeaponChange (SE's rules, the backward button)
     if (VergilFields* f = fields_of(pl)) ss_check_shot(pl, f);
     if (cut_begin(pl, fields_of(pl))) return true;
@@ -90,7 +115,10 @@ void __fastcall move_player_before(void* pl, void*) {
         ds_charge_fx_update(pl, f);
         cut_hits_update(pl, f);
         ss_update(pl, f);
+        turn_grace_update(pl, f);
         motion_effects_update(pl, f);
+        round_trip_update(pl, f);
+        same_time_push(pl, f);
     }
     if (at<uint32_t>(pl, pf::kAtckId) == cb::kIdCombo) at<uint8_t>(pl, 0x20C8) = 1;   // Combo B: mIsFlipCancel
     if (VergilFields* f = fields_of(pl)) place_weapons(pl, f);
@@ -167,6 +195,13 @@ bool __fastcall check_atck_sub(void* pl, void*, uint32_t* row, uint32_t yoyaku) 
         if (!at<uint32_t>(pl, pf::kYoyaku)) at<uint32_t>(pl, pf::kYoyaku) = row[1];
         return false;
     }
+    // ours: with Force Edge on the ground every trick press waits for melee first (Over Drive; od_buffer), locked on too
+    // (the user, 2026-12-05: SE's lock-off Drive spam tech, now with lock-on). The replayed press (0xFF) goes through;
+    // od_buffer clears it on the next tick
+    if (kOdBuffer && f->tu_delay != 0xFF && od_possible(pl, f)) {
+        if (!f->tu_delay) f->tu_delay = 1;
+        return false;
+    }
     switch (row[1]) {
     case trick::kIdTrickDown:
         set_atck_id(pl, trick::kIdTrickDown);
@@ -216,10 +251,11 @@ bool __fastcall check_atck_etc(void* pl, void*, int id) {
         return reinterpret_cast<Fn>((*reinterpret_cast<uintptr_t**>(pl))[134])(pl, nullptr);
     }
     case 19: return at<int>(pl, pf::kAction) != 12 || !(at<uint32_t>(pl, pf::kBtnTrg) & 1);
-    // SE 12-18 (checkAtckEtcSub 0x4EC070): Force Edge's Round Trip out or not (V5.2: never out yet), not in Over Drive
+    // SE 12-18 (checkAtckEtcSub 0x4EC070): Force Edge's Round Trip out or not (rt_out), not in Over Drive
     // 0x4C / A combo 3 0x37, DT; 18's max Concentration is level 2 until V6 (the user's pick), so DT alone
     case 12: case 13: case 14: case 15: case 16: case 17: case 18: {
-        const bool thrown = false;
+        const VergilFields* vf = fields_of(pl);
+        const bool thrown = vf && vf->rt_out;   // Round Trip's sword is out (roundtrip.cpp)
         const uint32_t atck = at<uint32_t>(pl, pf::kAtckId);
         using Fn = bool(__fastcall*)(void*, void*);
         const bool dt = reinterpret_cast<Fn>((*reinterpret_cast<uintptr_t**>(pl))[134])(pl, nullptr);

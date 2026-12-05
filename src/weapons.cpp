@@ -130,7 +130,7 @@ void place_weapons(void* pl, VergilFields* f) {
     if (!weapons_api()) return;
     const int held = api->weapons->short_id(pl);
     show_yamato(pl, f, held != wp::kBeowulf);
-    place_force_edge(pl, held == wp::kForceEdge);
+    place_force_edge(pl, held == wp::kForceEdge && !f->rt_out);   // not while Round Trip has it
     if (held != f->held_prev) {
         if (held != wp::kYamato) ds_reset(f);
         if (f->held_prev) replay_weapon_motion(pl);   // not at his first tick
@@ -140,17 +140,13 @@ void place_weapons(void* pl, VergilFields* f) {
 
 // SE checkWeaponChange 0x4F8680 / isWeaponChange 0x4E57D0: the sword-change button (0x80) goes forward through
 // {Yamato, Force Edge, Beowulf} (the base's changeShortWeapon, after this), the gun-change button (0x100) backward (here:
-// the base would cycle his one long weapon), with the base's cooldowns (+0x1E70 / +0x1E74, pl_param +0xDC); neither
-// during an attack, a dodge or a flip (actions 12, 23, 28, 29)
+// the base would cycle his one long weapon), with the base's cooldowns (+0x1E70 / +0x1E74, pl_param +0xDC); SE's block
+// in attacks / dodges / flips is lifted (below)
 void weapon_change(void* pl) {
     if (!weapons_api()) return;
     uint32_t& trg = at<uint32_t>(pl, pf::kBtnTrg);
-    const int act = at<int>(pl, pf::kAction);
-    if (act == 12 || act == 23 || act == 28 || act == 29) {
-        trg &= ~0x180u;
-        at<uint8_t>(pl, 0x1E78) = at<uint8_t>(pl, 0x1E79) = 0;   // no press waits for the cooldown either
-        return;
-    }
+    // SE blocks switching in actions 12 / 23 / 28 / 29 (attacks, dodges, flips: isWeaponChange); ours allows it anywhere,
+    // as Dante's (the user, 2026-12-05: "too strict, can't do the jdc cancel tech"). The cooldowns stay
     if (trg & 0x100) { at<uint8_t>(pl, 0x1E79) = 1; trg &= ~0x100u; }
     if (at<float>(pl, 0x1E74) <= 0.0f && at<uint8_t>(pl, 0x1E79) == 1) {
         at<float>(pl, 0x1E74) = at<float>(at<void*>(pl, pf2::kPlParam), 0xDC);

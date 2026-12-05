@@ -34,6 +34,12 @@ bool is_cut_id(uint32_t id) { return id == ds::kIdCut || id == ds::kIdCutJr || i
 
 // cDSlashCtrl::update 0x4ED6F0, once a tick
 void ds_update(void* pl, VergilFields* f) {
+    // the cut is the Yamato's (SE cDSlashCtrl runs for it only): with Force Edge or Beowulf held, holding melee is their
+    // charge (Round Trip, Drive, Beowulf's), not a Judgement Cut. A switch already reset it (place_weapons)
+    if (held_weapon(pl) != wp::kYamato) {
+        ds_reset(f);
+        return;
+    }
     const uint32_t motion = at<uint32_t>(pl, ds::kMotion) & 0xFFFF;
     const uint32_t action = at<uint32_t>(pl, pf::kAction), atck = at<uint32_t>(pl, pf::kAtckId);
     const float fr = frame(pl), rate = delta(pl);
@@ -279,13 +285,13 @@ void cut_spawn(void* pl, VergilFields* f, bool just) {
 }
 void cut_hits_update(void*, VergilFields*) {}   // the shells keep their own clocks
 
-// moveAtck_Yamato_Air_D_Slash_Fall: drift along the jump direction; the fall gravity from free2 on (0x119 frame 2);
-// setActionLand when he touches the ground falling
+// moveAtck_Yamato_Air_D_Slash_Fall: drift along the jump direction; from free2 on (0x119 frame 2) SE's fall gravity,
+// ours ds::kAirEndGravity; setActionLand when he touches the ground falling
 void cut_air_fall(void* pl, VergilFields* f, float fr, float prev) {
     api->players->calc_speed_xz(pl, at<float>(pl, pf::kJumpAng));
     if (!f->ds_free2 && se_window(motion_word(pl), 0x14, fr, prev < fr ? prev : -0.001f)) {
         f->ds_free2 = 1;
-        at<float>(pl, pf::kAccY) = fall_gravity(pl);
+        at<float>(pl, pf::kAccY) = ds::kAirEndGravity;
     }
     if (at<float>(pl, pf::kVelY) <= 0.0f && api->players->is_land(pl)) api->players->set_action_land(pl);
 }

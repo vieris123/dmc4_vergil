@@ -119,16 +119,35 @@ void motion_effects_update(void* pl, VergilFields* f) {
 // A just-release cut fired before the cue (attack 17 / 23) still flashes. All of it goes when the charge ends
 // (resetDSlashChargeEffect: ids 7-10). Group and material masks: all, as SE's calls. Not yet: SE 0x104 (charge) /
 // 0x105 / 0x106 (cue) sounds (V7), the DT versions (#0x5C / #0x5D on him, ids 9 / 10) and the hiding rules (V6).
-static void* fx_on(int index, void* parent) {
-    return api->game->effect_joint(kEfl39[index], parent, -1, nullptr, nullptr, 0xFFFFFFFFu, 0xFFFFFFFFu);
+// SE puts the glow (#0) and the flash (#1) on his joint 151, where the sheath hangs at his hip; here the sheath is often
+// in his left hand (joint 153, bit 13: his idle, his attacks), so they hung at his hip (the user, 2026-12-05). With the
+// sheath in his hand they play copies on 153 (tools/make_sheath_fx.py: ec130_06v0_hand / ec130_06v6_hand; the sheath
+// sits on its joint with no offset, so the offsets fit), and the glow is spawned again when the sheath changes joints.
+// (A record's joint is looked up on him even when the effect hangs on the sheath model: #5, authored on joint 0 for the
+// sheath, is the one that works there.) The flash has an id (11, ours) so the charge's reset ends it, as SE's
+// EFCT_TYPE_ERASE_RESET.
+constexpr int kIdFlash = 11;
+static bool sheath_in_hand(void* pl) { return api->players->motion_seq(pl, 0, 13, 1) != 0; }
+static void ds_fx_on_him(void* pl, int index, int id, bool hand) {
+    const char* path = kEfl39[index];
+    if (hand && index == 0) path = "effect\\efl\\pl030\\ec130_06v0_hand";
+    if (hand && index == 1) path = "effect\\efl\\pl030\\ec130_06v6_hand";
+    void* fx = api->game->effect_joint(path, pl, -1, nullptr, nullptr, 0xFFFFFFFFu, 0xFFFFFFFFu);
+    if (fx) api->game->register_effect(fx, pl, 1, id);   // EFCT_TYPE_ERASE_RESET
+}
+static void ds_fx_glow(void* pl, VergilFields* f) {
+    f->ds_fx_hand = sheath_in_hand(pl) ? 1 : 0;
+    ds_fx_on_him(pl, 0, 7, f->ds_fx_hand != 0);
 }
 static void ds_fx_sheath(void* pl, int index, int id) {
     void* sheath = api->players->own_weapon_model(pl, 1);
     if (!sheath) return;
-    if (void* fx = fx_on(index, sheath)) api->game->register_effect(fx, pl, 1, id);   // EFCT_TYPE_ERASE_RESET
+    void* fx = api->game->effect_joint(kEfl39[index], sheath, -1, nullptr, nullptr, 0xFFFFFFFFu, 0xFFFFFFFFu);
+    if (fx) api->game->register_effect(fx, pl, 1, id);   // EFCT_TYPE_ERASE_RESET
 }
 static void ds_fx_flash(void* pl) {
-    if (void* fx = fx_on(1, pl)) api->game->register_effect(fx, pl, 1, -1);
+    api->game->kill_effect(pl, kIdFlash);
+    ds_fx_on_him(pl, 1, kIdFlash, sheath_in_hand(pl));
 }
 void ds_charge_fx_update(void* pl, VergilFields* f) {
     if (api->version < 15) return;
@@ -139,9 +158,12 @@ void ds_charge_fx_update(void* pl, VergilFields* f) {
     if (f->ds_update && (begin || comp) && !jr_cut) {                                          // isUpdateEffect
         if (f->ds_fx_phase == 0) {
             if (!begin) return;
-            ds_fx_sheath(pl, 0, 7);
+            ds_fx_glow(pl, f);
             f->ds_fx_ins = 0;
             f->ds_fx_phase = 1;
+        } else if (f->ds_fx_phase == 1 && !comp && sheath_in_hand(pl) != (f->ds_fx_hand != 0)) {
+            api->game->kill_effect(pl, 7);   // the sheath changed joints: the glow follows it
+            ds_fx_glow(pl, f);
         } else if (f->ds_fx_phase == 1 && comp) {
             api->game->kill_effect(pl, 7);
             ds_fx_flash(pl);
@@ -153,6 +175,6 @@ void ds_charge_fx_update(void* pl, VergilFields* f) {
     }
     if (f->ds_fx_phase == 1 && !f->ds_fx_ins && jr_cut) ds_fx_flash(pl);
     if (f->ds_fx_phase > 0)
-        for (int id = 7; id <= 10; ++id) api->game->kill_effect(pl, id);
+        for (int id = 7; id <= kIdFlash; ++id) api->game->kill_effect(pl, id);
     f->ds_fx_phase = 0;
 }

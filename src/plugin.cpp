@@ -21,6 +21,7 @@ void create(void* player, void* fields, void* user) {
     f->ss_index = ss::kFirstIndex;
     f->circle_enable = 1;
     ++alive;
+    round_trip_hold(true);   // command 30's hold: SE's 60 while a Vergil lives
     char line[96];
     snprintf(line, sizeof line, "Vergil %u built at %p", f->serial, player);
     api->log(self, DMC4_LOG_INFO, line);
@@ -28,6 +29,7 @@ void create(void* player, void* fields, void* user) {
 
 void destroy(void* player, void* fields, void* user) {
     --alive;
+    if (alive <= 0) round_trip_hold(false);
     char line[96];
     snprintf(line, sizeof line, "Vergil %u destroyed (%p)", static_cast<VergilFields*>(fields)->serial, player);
     api->log(self, DMC4_LOG_INFO, line);
@@ -112,6 +114,8 @@ DMC4_PLUGIN_EXPORT int dmc4_plugin_init(const dmc4_api* a, dmc4_plugin* s, dmc4_
     api->players->add_move_row(self, character, kSwordRow);
     for (const auto& row : kFormRows) api->players->add_move_row(self, character, row);
     register_force_edge();
+    register_round_trip();
+    register_drive();
     dmc4_shell_class form = {};
     form.size = sizeof form;
     form.name = "SSwordFormation";

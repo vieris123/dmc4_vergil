@@ -1,0 +1,363 @@
+// drive.cpp: Force Edge's Drive and Over Drive (V5.2; SE moveAtck_FE_Drive 0x4DA840 / _OverDrive 0x4DA7A0, the shell
+// uPlVergilShell_Drive create 0x50E990 / setup 0x50F9E0 / update 0x50EC50; the brief in Vibed/Vergil/v5_weapons.md).
+// Over Drive (76): style held + melee (command 81): two fast crossed waves (rolled +-30 degrees, 95 cm a tick, 6 m), 75 cm
+// up, aimed at the lock-on target (else 5 degrees up), each stopping at its first hit (lingering 6 ticks). Drive (75):
+// melee during Over Drive's C_NORM0 window: a wind-up, then a charge while melee is held (level 1 at 60 ticks, 2 at 180,
+// released at 600), then a ground wave (8 cm a tick; 280 / 450 / 750 cm by level) that follows the floor and goes through
+// enemies, hitting each again every 10 ticks. Concentration-scaled values at level 2.
+// SE's same-time push into Over Drive (style pressed with melee held as Force Edge's A / B combo starts) is same_time_push.
+// Not ported: the charge effects on the weapon (0x49 / 0x4B), the sounds, the boss distances, the hidden 0x10000000
+// ground query.
+#include "vergil.hpp"
+
+#include <cmath>
+
+namespace {
+
+constexpr uint32_t kIdDrive = 75, kIdOverDrive = 76;
+constexpr float kTurn = 0.41887903f;
+constexpr float kChargeLv2 = 60.0f, kChargeLv3 = 180.0f, kChargeMax = 600.0f;   // Drive_ChargeLv2 / Lv3 / Max
+constexpr float kDriveSpeed = 8.0f, kOdSpeed = 95.0f;                           // Drive_Speed, OverDrive_Speed1 / 2
+constexpr float kDriveDist[3] = {280.0f, 450.0f, 750.0f};                       // Drive_Dist[level]
+constexpr float kOdDist = 600.0f;                                               // OverDrive_Dist
+constexpr float kDriveCol = 10.0f, kOdCol = 6.0f;   // Drive_ColFrame, OverDrive_ColFrame[Concentration 2]
+constexpr float kOdRest = 6.0f;                      // OverDrive_RestFrame
+constexpr float kHeight = 75.0f;                     // the waves' height over the floor (height_0)
+constexpr int kDriveGroup = 13, kOdGroup = 12, kDriveAtk = 20, kOdAtk1 = 23, kOdAtk2 = 26;   // pl030Shl
+constexpr int kFxDrive = 0x52, kFxOd = 0x4A, kFxDriveEnd = 0x54, kFxOdEnd1 = 0x53, kFxOdEnd2 = 0x57;
+
+const uint32_t kRows[2][14] = {
+    // Over Drive: COMMAND 81 (style held + melee), etc 14 (sword not thrown, not in Over Drive), ground, C_COMMAND
+    {2, kIdOverDrive, 7, 1, 0x51, 0xC, 0xFFFFFFFF, 0xE, 1, 0x03000001, 0, 0, 0, 0},
+    // Drive: melee, cancel only: C_NORM0 open and the attack is Over Drive (76)
+    {0, kIdDrive, 2, 0, 0, 0xC, 0xFFFFFFFF, 0xD, 1, 0x00000001, 0x4C000002, 0, 0, 0},
+};
+
+int g_drive_cls = -1;
+float g_od_dir[3] = {0.0f, 0.0f, 1.0f};   // the first wave's direction, for the second (uPlVergilShell_Drive::mOldVel)
+
+struct DriveFields {
+    float vel[3];       // unit direction
+    float speed, max_time, timer, col_timer, col_frame, rest;
+    uint8_t index;      // 0 Drive, 1 / 2 Over Drive's waves
+    uint8_t lv;
+    uint8_t grounded;   // following the floor (SE mIsWall)
+    uint8_t ending;     // lingering after its end
+    uint8_t hit;
+    uint8_t pad[3];
+};
+
+float len3(const float* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+
+// the shell turned so +z runs along fwd (+y up), then rolled about it (setOrientationZY, then the waves' +-30 degrees)
+void orient(dmc4_shell s, const float* fwd, float roll) {
+    float z[3] = {fwd[0], fwd[1], fwd[2]};
+    const float zl = len3(z);
+    for (float& c : z) c /= zl;
+    float x[3] = {z[2], 0.0f, -z[0]};   // up x z
+    float xl = len3(x);
+    if (xl < 1e-4f) { x[0] = 1.0f; x[1] = x[2] = 0.0f; xl = 1.0f; }
+    for (float& c : x) c /= xl;
+    float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
+    if (roll != 0.0f) {
+        const float c = std::cos(roll), sn = std::sin(roll);
+        float x2[3], y2[3];
+        for (int k = 0; k < 3; ++k) { x2[k] = x[k] * c + y[k] * sn; y2[k] = -x[k] * sn + y[k] * c; }
+        for (int k = 0; k < 3; ++k) { x[k] = x2[k]; y[k] = y2[k]; }
+    }
+    // the rotation with columns x, y, z as a quaternion (x y z w)
+    const float m00 = x[0], m10 = x[1], m20 = x[2], m01 = y[0], m11 = y[1], m21 = y[2], m02 = z[0], m12 = z[1], m22 = z[2];
+    float q[4];
+    const float tr = m00 + m11 + m22;
+    if (tr > 0.0f) {
+        const float t = std::sqrt(tr + 1.0f) * 2.0f;
+        q[3] = 0.25f * t; q[0] = (m21 - m12) / t; q[1] = (m02 - m20) / t; q[2] = (m10 - m01) / t;
+    } else if (m00 > m11 && m00 > m22) {
+        const float t = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
+        q[3] = (m21 - m12) / t; q[0] = 0.25f * t; q[1] = (m01 + m10) / t; q[2] = (m02 + m20) / t;
+    } else if (m11 > m22) {
+        const float t = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
+        q[3] = (m02 - m20) / t; q[0] = (m01 + m10) / t; q[1] = 0.25f * t; q[2] = (m12 + m21) / t;
+    } else {
+        const float t = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
+        q[3] = (m10 - m01) / t; q[0] = (m02 + m20) / t; q[1] = (m12 + m21) / t; q[2] = 0.25f * t;
+    }
+    api->shells->set_rot(s, q);
+}
+
+// getGroundTri: a ray down through p from +step to -step (filter 0x20200); true = floor found more than 0.01 away
+bool ground_at(const float* p, float step, float* hit) {
+    const float a[3] = {p[0], p[1] + step, p[2]}, b[3] = {p[0], p[1] - step, p[2]};
+    if (!api->players->line_cast(a, b, 0x20200, hit)) return false;
+    const float d[3] = {hit[0] - a[0], hit[1] - a[1], hit[2] - a[2]};
+    return len3(d) > 0.01f;
+}
+
+// setEfct: its end effect; Drive goes now, Over Drive's waves linger 6 ticks (still hitting)
+void finish(dmc4_shell s, DriveFields* x) {
+    if (x->ending) return;
+    x->ending = 1;
+    shell_fx(s, x->index == 0 ? kFxDriveEnd : x->index == 1 ? kFxOdEnd1 : kFxOdEnd2, false);
+    if (x->index == 0) api->shells->end(s);
+    else x->rest = kOdRest;
+}
+
+void rearm(dmc4_shell s, DriveFields* x, float dt) {
+    x->col_timer += dt;
+    if (x->col_timer < x->col_frame) return;
+    x->col_timer -= x->col_frame;
+    const int group = x->index == 0 ? kDriveGroup : kOdGroup;
+    const int atk = x->index == 0 ? kDriveAtk + x->lv : x->index == 1 ? kOdAtk1 : kOdAtk2;
+    api->shells->set_collision(s, group, atk, x->col_frame, 1);
+}
+
+void drive_update(dmc4_shell s, void* fields, float dt) {
+    auto* x = static_cast<DriveFields*>(fields);
+    if (x->ending) {
+        rearm(s, x, dt);
+        x->rest -= dt;
+        if (x->rest <= 0.0f) api->shells->end(s);
+        return;
+    }
+    if (x->hit && x->index != 0) { finish(s, x); return; }   // Over Drive's waves stop at their first hit
+    x->timer += dt;
+    if (x->timer > x->max_time) { finish(s, x); return; }
+    float p[3];
+    if (!api->shells->get_pos(s, p)) return;
+    const float step = x->speed * dt;
+    float n[3] = {p[0] + x->vel[0] * step, p[1] + x->vel[1] * step, p[2] + x->vel[2] * step};
+    const float lift = x->index ? -kHeight : 0.0f;   // the floor under the wave
+    // walls 10 cm up (Over Drive also 10 cm over its floor)
+    for (int pass = 0; pass < (x->index ? 2 : 1); ++pass) {
+        const float up = pass == 0 ? 10.0f : lift + 10.0f;
+        const float a[3] = {p[0], p[1] + up, p[2]}, b[3] = {n[0], n[1] + up, n[2]};
+        float hit[3];
+        if (api->players->line_cast(a, b, 0x40000, hit)) {
+            const float at_wall[3] = {hit[0], hit[1] - up, hit[2]};
+            api->shells->set_pos(s, at_wall);
+            finish(s, x);
+            return;
+        }
+    }
+    if (x->grounded) {   // along the floor at a constant speed; off a ledge it goes on straight and looks again
+        const float base[3] = {n[0], n[1] + lift, n[2]};
+        float g[3];
+        if (ground_at(base, step, g)) {
+            const float pb[3] = {p[0], p[1] + lift, p[2]};
+            float d[3] = {g[0] - pb[0], g[1] - pb[1], g[2] - pb[2]};
+            const float dl = len3(d);
+            if (dl > 0.0f) {
+                float nb[3] = {pb[0] + d[0] / dl * step, pb[1] + d[1] / dl * step, pb[2] + d[2] / dl * step};
+                float g2[3];
+                if (ground_at(nb, step, g2)) for (int k = 0; k < 3; ++k) nb[k] = g2[k];
+                n[0] = nb[0]; n[1] = nb[1] - lift; n[2] = nb[2];
+            }
+        }
+    } else {             // Over Drive's waves land on what they reach
+        const float a[3] = {p[0], p[1] + lift, p[2]}, b[3] = {n[0], n[1] + lift, n[2]};
+        float hit[3];
+        if (api->players->line_cast(a, b, 0x7F00, hit)) {
+            x->grounded = 1;
+            n[0] = hit[0]; n[1] = hit[1] - lift; n[2] = hit[2];
+        }
+    }
+    api->shells->set_pos(s, n);
+    rearm(s, x, dt);
+}
+
+void drive_hit(dmc4_shell, void* fields, const dmc4_shell_hit*) { static_cast<DriveFields*>(fields)->hit = 1; }
+
+// uPlVergilShell_Drive::setup: from his feet (Over Drive 75 cm up), aimed at a lock-on target within 5 degrees of his
+// facing, at or above his feet and at most 60 degrees up (isTarget; SE also takes the nearest such target without a
+// lock-on: not here), else straight ahead (Over Drive's first wave 5 degrees up); the second wave reuses the first's aim
+void spawn_wave(void* pl, int lv, int index) {
+    if (g_drive_cls < 0) return;
+    const float* p = &at<float>(pl, pf::kPos);
+    const float start[3] = {p[0], p[1] + (index ? kHeight : 0.0f), p[2]};
+    const float yaw = at<float>(pl, pf::kRotNow);
+    const float fx = std::sin(yaw), fz = std::cos(yaw);
+    float tp[3];
+    void* t = api->players->lockon_target(pl, tp);
+    bool aim = false;
+    if (t && alive_enemy(t) && tp[1] >= p[1]) {
+        const float dx = tp[0] - p[0], dz = tp[2] - p[2], h = std::sqrt(dx * dx + dz * dz);
+        if (h > 1.0f) {
+            const float cos_yaw = (dx * fx + dz * fz) / h;
+            const float rise = std::atan2(tp[1] - p[1], h);
+            aim = cos_yaw >= 0.99619f && rise <= 1.0471976f;
+        }
+    }
+    float v[3];
+    if (index == 2) {
+        for (int k = 0; k < 3; ++k) v[k] = g_od_dir[k];
+    } else if (index == 0) {
+        if (aim) { v[0] = tp[0] - p[0]; v[1] = 0.0f; v[2] = tp[2] - p[2]; }
+        else { v[0] = fx; v[1] = 0.0f; v[2] = fz; }
+    } else {
+        if (aim) { for (int k = 0; k < 3; ++k) v[k] = tp[k] - start[k]; }
+        else { const float c5 = 0.9961947f, s5 = 0.0871557f; v[0] = fx * c5; v[1] = s5; v[2] = fz * c5; }
+    }
+    const float vl = len3(v);
+    for (float& c : v) c /= vl;
+    if (index == 1) for (int k = 0; k < 3; ++k) g_od_dir[k] = v[k];
+    const dmc4_shell s = api->shells->spawn(g_drive_cls, pl, start, std::atan2(v[0], v[2]));
+    if (!s) return;
+    auto* x = static_cast<DriveFields*>(api->shells->fields(s));
+    for (int k = 0; k < 3; ++k) x->vel[k] = v[k];
+    x->index = (uint8_t)index;
+    x->lv = (uint8_t)lv;
+    x->grounded = index == 0 ? 1 : 0;
+    x->speed = index == 0 ? kDriveSpeed : kOdSpeed;
+    x->max_time = (index == 0 ? kDriveDist[lv] : kOdDist) / x->speed;
+    x->col_frame = index == 0 ? kDriveCol : kOdCol;
+    orient(s, v, index == 1 ? 0.5235988f : index == 2 ? -0.5235988f : 0.0f);
+    x->col_timer = x->col_frame;   // its first group now
+    rearm(s, x, 0.0f);
+    shell_fx(s, index == 0 ? kFxDrive : kFxOd, true);
+}
+
+bool melee_held(void* pl) { return (at<uint32_t>(pl, pf::kBtnOn) & 1) != 0; }
+
+void drive_tick(void* pl, uint32_t) {
+    VergilFields* f = fields_of(pl);
+    if (!f) return;
+    int& phase = at<int>(pl, pf::kPhase);
+    begin_tick(pl, f);
+    se_speed(pl, f);
+    switch (phase) {
+    case 0:   // setBasicLandAction(1081), the flip cancel, level 0
+        snap(pl);
+        api->players->set_motion(pl, 0x439, 4, 3.0f, 0.0f, 1.0f);
+        se_turn(pl, kTurn);
+        open_cancels(pl);
+        at<uint8_t>(pl, 0x20C8) = 1;   // mIsFlipCancel
+        f->fe_tier = 0;                // the Drive's level
+        f->fe_flag0 = 0;
+        f->timer0 = 0.0f;
+        ++phase;
+        break;
+    case 1:   // the wind-up's end: the charge loop
+        if (motion_end(pl)) {
+            api->players->set_motion(pl, 0x43A, 0, 0.0f, 0.0f, 1.0f);
+            f->timer0 = 0.0f;
+            ++phase;
+        }
+        break;
+    case 2:
+        f->timer0 += delta(pl);
+        if (f->fe_tier == 0 && f->timer0 >= kChargeLv2) {
+            f->fe_tier = 1;
+        } else if (f->fe_tier == 1 && f->timer0 >= kChargeLv3) {
+            f->fe_tier = 2;
+            break;   // SE: the release isn't looked at on the tick the level goes to 2
+        }
+        if (!melee_held(pl) || f->timer0 >= kChargeMax) {
+            api->players->set_motion(pl, 0x43B, 0, 0.0f, 0.0f, 1.0f);
+            ++phase;
+        }
+        break;
+    case 3:
+        if (!f->fe_flag0 && se_free(pl, f, 0x12)) {   // frame 20: the wave
+            spawn_wave(pl, f->fe_tier, 0);
+            f->fe_flag0 = 1;
+        }
+        if (motion_end(pl)) {
+            api->players->set_action_footwork(pl, 10.0f, 1);
+            return;
+        }
+        break;
+    }
+    end_tick(pl, f);
+}
+
+void over_drive_tick(void* pl, uint32_t) {
+    VergilFields* f = fields_of(pl);
+    if (!f) return;
+    int& phase = at<int>(pl, pf::kPhase);
+    begin_tick(pl, f);
+    se_speed(pl, f);
+    switch (phase) {
+    case 0:   // setBasicLandAction(1085)
+        snap(pl);
+        api->players->set_motion(pl, 0x43D, 4, 3.0f, 0.0f, 1.0f);
+        se_turn(pl, kTurn);
+        open_cancels(pl);
+        clear_speed(pl);
+        f->fe_flag0 = 0;
+        ++phase;
+        break;
+    case 1:
+        if (!(f->fe_flag0 & 1) && se_free(pl, f, 0x12)) {   // frame 24: the first wave
+            spawn_wave(pl, 0, 1);
+            f->fe_flag0 |= 1;
+        }
+        if (!(f->fe_flag0 & 2) && se_free(pl, f, 0x13)) {   // frame 46: the second
+            spawn_wave(pl, 0, 2);
+            f->fe_flag0 |= 2;
+        }
+        if (motion_end(pl)) {
+            api->players->set_action_footwork(pl, 10.0f, 1);
+            return;
+        }
+        break;
+    }
+    end_tick(pl, f);
+}
+
+} // namespace
+
+// SE's same-time push (resetSameTimePushTimer 0x4DB880 / updateSameTimePushTimer 0x4DDAC0): Force Edge's A combo hits
+// (53-55) and B combo's first (56) open a 2-tick window as they start; style pressed in it with melee still held, on the
+// ground with Force Edge in hand, turns the move into Over Drive at once. So melee a moment before style still gives
+// Over Drive, where command 81 alone needs style held first (the user, 2026-12-05: Drive "finicky to land" without it).
+// Not ported: Beowulf's (41) and the Yamato's (31) pushes, the air trick's window.
+void same_time_push(void* pl, VergilFields* f) {
+    // ours (the user, 2026-12-05: Drive "finicky" when style comes first): style alone is Trick Up at once, which sets the
+    // air status on its first tick but rises only at its free0 (frame 9); melee in that wind-up gave a Helm Breaker from
+    // the floor and never Over Drive. Now melee there with style still held cancels it into Over Drive (Trick Up refunded)
+    if (at<int>(pl, pf::kAction) == trick::kActTrickUp && at<int>(pl, pf::kPhase) == 1 &&
+        (at<uint32_t>(pl, pf::kBtnTrg) & 1) && (at<uint32_t>(pl, pf::kBtnOn) & 0x200) &&
+        held_weapon(pl) == wp::kForceEdge && !f->rt_out) {
+        if (f->trick_up_count) --f->trick_up_count;
+        set_land_stat(pl, true);
+        api->players->set_action_atck(pl, kIdOverDrive);
+        over_drive_tick(pl, kIdOverDrive);
+        return;
+    }
+    const uint32_t atck = at<int>(pl, pf::kAction) == 12 ? at<uint32_t>(pl, pf::kAtckId) : 0;
+    const bool pushable = atck == 53 || atck == 54 || atck == 55 || atck == 56;
+    if (!pushable) {
+        f->push_atck = 0;
+        f->push_timer = 0.0f;
+        return;
+    }
+    if (atck != f->push_atck) {   // a new move: the window opens
+        f->push_atck = atck;
+        f->push_timer = 2.0f;
+    }
+    if (f->push_timer <= 0.0f) return;
+    const bool melee = (at<uint32_t>(pl, pf::kBtnOn) & 1) != 0, style = (at<uint32_t>(pl, pf::kBtnTrg) & 0x200) != 0;
+    if (melee && style && at<float>(pl, pf::kVelY) <= 0.0f && api->players->is_land(pl) &&
+        held_weapon(pl) == wp::kForceEdge && !f->rt_out) {
+        f->push_timer = 0.0f;
+        api->players->set_action_atck(pl, kIdOverDrive);
+        over_drive_tick(pl, kIdOverDrive);
+        return;
+    }
+    f->push_timer -= delta(pl);
+}
+
+void register_drive() {
+    for (const auto& row : kRows) api->players->add_move_row(self, character, row);
+    api->players->add_move(self, character, kIdDrive, &drive_tick);
+    api->players->add_move(self, character, kIdOverDrive, &over_drive_tick);
+    if (api->version >= 15 && api->shells) {
+        dmc4_shell_class c = {};
+        c.size = sizeof c;
+        c.name = "DriveWave";
+        c.fields_size = sizeof(DriveFields);
+        c.update = drive_update;
+        c.hit = drive_hit;
+        g_drive_cls = api->shells->register_class(self, &c);
+    }
+}

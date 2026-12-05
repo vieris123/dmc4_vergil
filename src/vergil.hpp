@@ -79,16 +79,25 @@ struct VergilFields {
     float down_carry[2];         // the aerial Trick Down: his horizontal speed (x, z) when it started, fading (ours)
     uint8_t trick_fwd_air;       // Trick Forward started in the air (ours)
     uint8_t down_air_jdc;        // melee went down during the aerial Trick Down's wind-up / drop: its cut is an air one
-    uint8_t pad3[2];
+    uint8_t turn_grace;          // ours: ticks se_turn still re-aims the move (a late lock-on release / flick counts)
+    uint8_t turn_atck;           // ... for this attack id (low byte)
     int32_t held_prev;           // the short weapon held last tick (weapons.cpp: what a change does)
     uint32_t yamato_parts[2];    // the Yamato's blade / sheath part masks while Beowulf hides them
     // the Force Edge moves (forceedge.cpp; SE mActFlag[0] / mActCnt[0])
     uint8_t fe_flag0;            // Stinger: the ledge jump is armed; High Time Jump: free2's gravity switch is done
     uint8_t fe_tier;             // Helm Breaker's height tier (0-2)
     uint16_t fe_motion;          // the motion the event windows were last read on (a new one restarts the window scan)
-    uint8_t reserved4[4];
+    uint8_t ds_fx_hand;          // the charge glow was spawned for the sheath in his left hand (joint 153), else the hip
+    uint8_t rt_out;              // Round Trip: Force Edge is thrown (SE mIsRoundTrip, the player's and the weapon's)
+    uint8_t rt_free2;            // the air Round Trip switched to his gravity at free2
+    uint8_t tu_delay;            // ours: ticks a style press has waited for melee (Over Drive) before Trick Up; 0xFF = go
+    // Round Trip (roundtrip.cpp; SE uPlayerVergil::updateRoundTrip, uPlWpVergilForceEdge's throw)
+    float rt_timer;              // ticks before the sword comes back by itself (mRoundTripFrame)
+    dmc4_shell rt_shell;         // the thrown sword
+    float push_timer;            // SE mSamePushTimer: ticks left for style (melee held) to turn the move into Over Drive
+    uint32_t push_atck;          // the attack the push window was opened for
 };
-static_assert(sizeof(VergilFields) == 336, "keep the size a multiple of 16");
+static_assert(sizeof(VergilFields) == 352, "keep the size a multiple of 16");
 
 // ---- his slots (DX9 Dante's vtable numbering; SE uPlayerVergil's numbers in Vibed/RE/vergil_se.md) ----
 // The DX9 uPlayer fields they use (dmc4_hook sdk/uPlayer.hpp): the action phase mBdyAction[1].phase +0x1504, the
@@ -167,6 +176,10 @@ constexpr float kBeginCol = 10.0f, kLoopCol = 5.0f, kRadiusLv1 = 100.0f;
 constexpr int kLoopColCount = 2;
 constexpr float kAirSpeedY = 6.0f, kAirGravity = -0.2f, kAirJrSpeedY = 4.0f, kAirJrGravity = -0.1f;
 constexpr float kAirComboAddSpeedY = -0.3f;          // mYamato.AirComboLoop_AddSpeedY
+// ours (the user, 2026-12-05: "the gravity after jdc is too fast"): the air cut's end 0x119 switches to this at its
+// free2 (frame 2) instead of SE's fall gravity (pl_param[94], -1.5: from 3.5 m he hit the floor 20 ticks later at
+// 32 cm a tick, mid-motion); SE StingerAir's -0.5. The fall after the motion keeps the player's own gravity.
+constexpr float kAirEndGravity = -0.5f;
 constexpr int kCut1Count = 4, kJrCount = 0;          // DSlash1_Count / DSlashJR_Count: added to the air attack count
 constexpr uintptr_t kJumpAtckCnt = 0x1E7D;           // mJumpAtckCnt (DX9 byte)
 constexpr uint32_t kIdCut = 14, kIdCutJr = 17, kIdAirCut = 20, kIdAirCutJr = 23;
@@ -425,9 +438,22 @@ void register_weapons();
 // Force Edge's coded moves (forceedge.cpp): ids as SE's (Lv2 where SE has two: all skills unlocked)
 namespace fe {
 constexpr uint32_t kIdHelm = 60, kIdHighTime = 61, kIdHighTimeJump = 62, kIdStinger = 68, kIdStingerAir = 70,
-                   kIdStingerDt = 72, kIdStingerAirDt = 74, kIdMillionStab = 0x86;
+                   kIdStingerDt = 72, kIdStingerAirDt = 74, kIdMillionStab = 0x86,
+                   kIdMillionStabEnd = 0x87;   // the A combo's Million Stab / its finish (MoveDef hand-offs)
 }
 void register_force_edge();   // its rows and ticks (plugin init)
+// shared by the Force Edge ticks (forceedge.cpp): the lock-on turn, the SE event windows crossed since last tick
+void se_turn(void* pl, float max);
+void turn_grace_update(void* pl, VergilFields* f);
+void begin_tick(void* pl, VergilFields* f);
+int se_free(void* pl, VergilFields* f, uint8_t bit);
+void end_tick(void* pl, VergilFields* f);
+// Round Trip (roundtrip.cpp)
+void register_round_trip();
+void register_drive();   // Drive and Over Drive (drive.cpp)
+void same_time_push(void* pl, VergilFields* f);   // every tick: SE's style-while-melee-held push into Over Drive
+void round_trip_hold(bool vergil);                  // command 30's hold: 60 while a Vergil lives, else the game's 150
+void round_trip_update(void* pl, VergilFields* f);  // every tick: the thrown sword's clock and the recall
 int held_weapon(void* pl);                          // the held short weapon's id (10 with a hook before API 16)
 void place_weapons(void* pl, VergilFields* f);      // each tick (slot 146): the Yamato, Force Edge, a change's effects
 void weapon_change(void* pl);                       // slot 147: the change buttons (SE's rules)
