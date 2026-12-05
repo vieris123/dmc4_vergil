@@ -4,7 +4,8 @@ DX9 LMTs have no event groups 2 / 3, so the converted motions lose SE's per-fram
 (se_convert\\vergil\\convert_se_events.json: per file and block, group 2 / 3 = 32 remap values (the bit's `work`) and
 (value, frames) runs in DX9 frames from frame 0). This keeps group 2 bits the plugin reads:
   0x12 free0 (mMotCont.free0 = work: the Judgement Cut's cut window, Trick Side's stop at 10)
-  0x14 free2 (the air cuts' switch to the normal fall gravity)
+  0x13 free1 (Helm Breaker's dive freeze)
+  0x14 free2 (the air cuts' switch to the normal fall gravity, High Time Jump's, the air Stinger's landing)
   0x15 / 0x16 motion speed (uPlayerSE::onMotionSeq_Page2: speed = work / 100, held until set again; 0x16 wins)
   0x18 just-release window (work = the just frames), 0x19 / 0x1A charging allowed (cDSlashCtrl::update 0x4ED6F0)
 
@@ -14,7 +15,7 @@ import json
 import sys
 
 BANKS = {"pl030_01": 0, "pl030_10": 1, "pl030_06": 2, "pl030_04": 3, "pl030_03": 4, "pl030_02": 5}
-BITS = (0x12, 0x14, 0x15, 0x16, 0x18, 0x19, 0x1A)
+BITS = (0x12, 0x13, 0x14, 0x15, 0x16, 0x18, 0x19, 0x1A)
 
 
 def main(src, dst):

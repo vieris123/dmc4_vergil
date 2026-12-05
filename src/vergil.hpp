@@ -82,7 +82,11 @@ struct VergilFields {
     uint8_t pad3[2];
     int32_t held_prev;           // the short weapon held last tick (weapons.cpp: what a change does)
     uint32_t yamato_parts[2];    // the Yamato's blade / sheath part masks while Beowulf hides them
-    uint8_t reserved4[8];
+    // the Force Edge moves (forceedge.cpp; SE mActFlag[0] / mActCnt[0])
+    uint8_t fe_flag0;            // Stinger: the ledge jump is armed; High Time Jump: free2's gravity switch is done
+    uint8_t fe_tier;             // Helm Breaker's height tier (0-2)
+    uint16_t fe_motion;          // the motion the event windows were last read on (a new one restarts the window scan)
+    uint8_t reserved4[4];
 };
 static_assert(sizeof(VergilFields) == 336, "keep the size a multiple of 16");
 
@@ -418,6 +422,12 @@ constexpr int kYamato = 10, kBeowulf = 11, kForceEdge = 12, kGenEi = 13;
 constexpr const char* kForceEdgeModel = "model\\game\\wp043\\wp043";
 }
 void register_weapons();
+// Force Edge's coded moves (forceedge.cpp): ids as SE's (Lv2 where SE has two: all skills unlocked)
+namespace fe {
+constexpr uint32_t kIdHelm = 60, kIdHighTime = 61, kIdHighTimeJump = 62, kIdStinger = 68, kIdStingerAir = 70,
+                   kIdStingerDt = 72, kIdStingerAirDt = 74, kIdMillionStab = 0x86;
+}
+void register_force_edge();   // its rows and ticks (plugin init)
 int held_weapon(void* pl);                          // the held short weapon's id (10 with a hook before API 16)
 void place_weapons(void* pl, VergilFields* f);      // each tick (slot 146): the Yamato, Force Edge, a change's effects
 void weapon_change(void* pl);                       // slot 147: the change buttons (SE's rules)

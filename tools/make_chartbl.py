@@ -26,9 +26,16 @@ import sys
 # motion -> the motion whose (Dante) script it runs
 USE = {0x202: 0x000, 0x209: 0x000, 0x210: 0x000, 0x217: 0x000, 0x221: 0x000, 0x228: 0x000}
 
-# motions whose script is built from SE's windows: Judgement Cut (bank 1, pl030_10) and the tricks (bank 5, pl030_02)
-SE_WINDOWS = [0x114, 0x115, 0x116, 0x117, 0x118, 0x119, 0x126, 0x127] + list(range(0x500, 0x510))
+# motions whose script is built from SE's windows: Judgement Cut (bank 1, pl030_10), the tricks (bank 5, pl030_02) and
+# Force Edge's coded moves (bank 4, pl030_03: Helm Breaker 0x45F-0x461, High Time 0x40B / jump 0x40D, Stinger
+# 0x40E-0x410 / DT 0x415-0x417, air Stinger 0x454-0x456 / DT 0x458-0x45A; the air ones are past Dante's scripts and
+# crashed cCharTblMgr::update, 2026-12-05)
+FORCE_EDGE = [0x40B, 0x40D, 0x40E, 0x40F, 0x410, 0x415, 0x416, 0x417, 0x454, 0x455, 0x456, 0x458, 0x459, 0x45A,
+              0x45F, 0x460, 0x461]
+SE_WINDOWS = [0x114, 0x115, 0x116, 0x117, 0x118, 0x119, 0x126, 0x127] + list(range(0x500, 0x510)) + FORCE_EDGE
 BANK_FILES = {0: "pl030_01", 1: "pl030_10", 2: "pl030_06", 3: "pl030_04", 4: "pl030_03", 5: "pl030_02"}
+# blocks in his LMTs (pl030_01 / 10 / 06 / 04 / 03 / 02): every bank's table is grown to them up front
+BANK_BLOCKS = {0: 178, 1: 48, 2: 74, 3: 99, 4: 98, 5: 74}
 MODE = {0: 0x20, 1: 0x30, 2: 0x10}   # SE state (0 shut, 1 buffer, 2 open) -> .ctn mode nibble
 
 # Ours, not SE's: windows the user changed, as group-2 runs (value = SE's bits, frames). Categories 0 C_NORM0 ... 7 C_ALL;
@@ -107,11 +114,34 @@ def main(src, events, dst):
             n += 1
         return n
 
+    idle = (banks[0] + u32(banks[0])) & 0xFFFFFFFF   # motion 0's script (every window open at frame 0)
+
+    def grow(bank, count):
+        """a bank's slot table with `count` slots, moved to the end of the file: Dante's tables are shorter than Vergil's
+        banks (bank 4: pl030_03 has 98 blocks), and the game reads past a table's end without a check (a slot past it
+        crashed cCharTblMgr::update 0x42B8F3, 2026-12-05). Slot offsets are relative to their table, so the old ones are
+        re-based; the new ones run motion 0's script until a motion gets its own."""
+        old = slots(bank)
+        while len(data) % 4:
+            data.append(0)
+        table = len(data) - top
+        for i in range(count):
+            target = (banks[bank] + u32(banks[bank] + 4 * i)) & 0xFFFFFFFF if i < old else idle
+            data.extend(struct.pack("<I", (target - table) & 0xFFFFFFFF))
+        data.extend(struct.pack("<I", 0xFFFFFFFF))
+        struct.pack_into("<I", data, top + 4 * bank, table)
+        banks[bank] = table
+        print("bank %d: table grown from %d to %d slots" % (bank, old, count))
+
     def point(motion, script_off):   # script_off relative to top
         bank, slot = motion >> 8, motion & 0xFF
         if slot >= slots(bank):
-            sys.exit("%#x is past its bank's table" % motion)
+            grow(bank, max(slot + 1, BANK_BLOCKS.get(bank, 0)))
         struct.pack_into("<I", data, top + banks[bank] + 4 * slot, (script_off - banks[bank]) & 0xFFFFFFFF)
+
+    for bank, count in sorted(BANK_BLOCKS.items()):
+        if bank < len(banks) and slots(bank) < count:
+            grow(bank, count)
 
     for motion, use in sorted(USE.items()):
         script = (banks[use >> 8] + u32(banks[use >> 8] + 4 * (use & 0xFF))) & 0xFFFFFFFF

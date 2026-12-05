@@ -111,6 +111,7 @@ DMC4_PLUGIN_EXPORT int dmc4_plugin_init(const dmc4_api* a, dmc4_plugin* s, dmc4_
     for (const auto& row : kTrickRows) api->players->add_move_row(self, character, row);
     api->players->add_move_row(self, character, kSwordRow);
     for (const auto& row : kFormRows) api->players->add_move_row(self, character, row);
+    register_force_edge();
     dmc4_shell_class form = {};
     form.size = sizeof form;
     form.name = "SSwordFormation";
