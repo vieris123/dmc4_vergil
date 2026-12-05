@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Vergil's files in place of Dante's while his class sets up (format: Vibed\CustomCharacter\manifest.md).
-     V2: his models and coat chains; Dante's motions, cancel scripts, parameters, collision and sounds stay until his own
-     moves replace Dante's (V3). The files are Albam's SE conversion (se_convert\vergil). -->
+<!-- Vergil's files (format: Vibed\CustomCharacter\manifest.md). His class is his own uPlayer object (sdk/OwnObject),
+     playing Dante's role (save, bindings): its setup loads every file named here, Dante's for a field left out (still
+     Dante's: parameters, sounds, cancel scripts). The files are Albam's SE conversion (se_convert\vergil). -->
 <character name="Vergil">
   <model body="model\game\pl030\pl030" head="model\game\pl030\pl030_01" hair="model\game\pl030\pl030_02"
          coat="model\game\pl030\pl030_03"/>
@@ -16,6 +16,21 @@
   </coat_chains>
   <!-- his hitboxes and hurtboxes (SE's .atk v8 / .col converted to DX9's by Albam); LMT event table 1 picks the groups -->
   <collision atk="Collision\pl030" col="Collision\pl030" idx="Collision\pl030" dfd="Collision\pl030"/>
+  <!-- his Yamato (SE uPlWpVergilYamato): the sheath at the hip (joint 151), the blade in it or in his right hand (150);
+       the plugin moves them by the motion's event bits -->
+  <weapon model="model\game\wp042\wp042" sheath="model\game\wp042\wp042_01" hand_joint="150" sheath_joint="151"
+          blade_hide="0x4"/>  <!-- blade part 0x4 = the short Yamato (SE shows it only with mShortYamato) -->
+  <!-- his weapons as real game weapons (dmc4_hook sdk/PlayerWeapons; classes registered by the plugin): SE's ids and
+       change order (the sword-change button goes forward, the gun-change button back); the summoned-sword dummy is the
+       long weapon, its pose the lock-on stance -->
+  <weapons>
+    <weapon id="10" class="uPlWpVergilYamato" start="true"/>
+    <weapon id="12" class="uPlWpVergilForceEdge"/>
+    <weapon id="11" class="uPlWpVergilBeowulf"/>
+    <weapon id="13" class="uPlWpVergilGenEiSword" long="true" start="true" pose="true"/>
+  </weapons>
+  <!-- what his shells (summoned swords, Judgement Cut) hit with: SE's pl030Shl, as uPlayerVergil::setupWpData loads it -->
+  <shells col="Collision\pl030Shl" atk="Collision\pl030Shl"/>
   <!-- SE's launch-speed rates (kAttackStatus::mBlownSpdYRate, which DX9's .atk can't hold; Albam's
        se_convert\vergil\convert_se_extras.json): the enemy launches at rate x its own speed, so rate^2 x the height -->
   <attack file="Collision\pl030" entry="23" blown_y_rate="0.3"/>    <!-- YAMATO-comboA02 -->
@@ -50,7 +65,8 @@
   <motion bank="4" body="motion\pl030\pl030_03" coat="motion\pl030_03\pl030_03_03"/>  <!-- Force Edge -->
   <motion bank="5" body="motion\pl030\pl030_02" coat="motion\pl030_03\pl030_03_02"/>  <!-- tricks -->
   <!-- the shared code's walk / run (1-3) are his Beowulf / DT forms; with the Yamato he walks and runs with 0x12B-0x12D
-       (SE uPlayerVergil::getWalkMotionNo / getRunMotionNo / getRunLongMotionNo) -->
+       (SE uPlayerVergil::getWalkMotionNo / getRunMotionNo / getRunLongMotionNo). The plugin's motion callback picks
+       them by weapon and DT (weapons.cpp); these remaps only apply without it (a hook before API 16) -->
   <remap from="1" to="0x12B"/>
   <remap from="2" to="0x12C"/>
   <remap from="3" to="0x12D"/>

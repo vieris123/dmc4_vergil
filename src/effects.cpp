@@ -1,0 +1,158 @@
+// effects.cpp: his SE effects (list 0x39, Albam's DX9 conversions).
+#include "vergil.hpp"
+
+// the Judgement Cut's look (the plugin's setting "jdc_effect", the user 2026-12-05): 0 = SE's (ec130_06v1-3), 1 = the
+// DanteJdc mod's (DX9 effect list 2 #0x8E, effect ec002_00v0, which that mod replaces)
+int g_jdc_effect = 0;
+
+// ---- his effects: SE list 0x39 (Albam's DX9 conversions of his SE .efl) ----
+static const char* const kEfl39[] = {
+#include "se_efl39.inc"
+};
+constexpr int kEfl39Count = (int)(sizeof kEfl39 / sizeof kEfl39[0]);
+// uPlayerVergil::getEffectGroupFlag 0x4EDBA0: 1 << (charge 0 / 10 / 20 + Concentration 0-2 + DT 3), plus bit 31 for the
+// normal costume. Charge / Concentration / DT: V6, so the base variant for now.
+constexpr uint32_t kFxGroup = 0x80000001u;
+// SE setEffectConst (following) / setEffectStayDir (placed) on a shell
+void shell_fx(dmc4_shell s, int id, bool follow) {
+    if (id >= 0 && id < kEfl39Count && api->shells->effect) api->shells->effect(s, kEfl39[id], follow ? 1 : 0, kFxGroup);
+}
+// one following a player (createSSwordCircle's summon on him)
+void player_fx(void* pl, int id) {
+    if (id >= 0 && id < kEfl39Count) api->game->effect(kEfl39[id], pl, 0x14, kFxGroup, 0xFFFFFFFF, 0, nullptr, nullptr);
+}
+
+// ---- motion effects (SE uMotionEffect, effect\mef\pl030): his slash trails and other per-motion effects ----
+// uMotionEffect::move 0x4AE750: every SE LMT event group 3 bit that turns on (all of them as a motion starts) spawns the
+// rMotionEffect element whose mWork is that bit's work value. DX9 LMTs carry no group 3, so the triggers are a table
+// (src/se_fx.inc, tools/make_se_fx.py from Albam's convert_se_events.json) and the elements another (src/se_mef.inc,
+// tools/make_se_mef.py from Vibed/RE/se_mef_pl030.json). A following element (mConst) rides its target's bone
+// (uEffect::setParam -> DX9 uEffectVFR::setParamConst through api->game->effect_joint); a placed one goes to the target's
+// position, its offset and turn by his yaw. Turns are degrees (+- the random range); mMaterial = the ground's material.
+struct MefElement {
+    uint16_t work;
+    const char* path;
+    float ofs[3], rot[3], rnd[3];
+    uint8_t konst, bone, target, ground, material;
+};
+static const MefElement kMef[] = {
+#include "se_mef.inc"
+};
+struct FxTrigger {
+    uint16_t motion, frame;
+    uint8_t bit;
+    uint16_t work;
+};
+static const FxTrigger kFxTriggers[] = {
+#include "se_fx.inc"
+};
+
+static const MefElement* mef_element(uint16_t work) {
+    for (const MefElement& e : kMef)
+        if (e.work == work) return &e;
+    return nullptr;
+}
+
+// Euler degrees -> quaternion (x y z w), X then Y then Z
+static void euler_quat(const float deg[3], float q[4]) {
+    const float k = 0.0087266463f;   // degrees / 2 in radians
+    const float cx = std::cos(deg[0] * k), sx = std::sin(deg[0] * k), cy = std::cos(deg[1] * k), sy = std::sin(deg[1] * k),
+                cz = std::cos(deg[2] * k), sz = std::sin(deg[2] * k);
+    q[0] = sx * cy * cz - cx * sy * sz;
+    q[1] = cx * sy * cz + sx * cy * sz;
+    q[2] = cx * cy * sz - sx * sy * cz;
+    q[3] = cx * cy * cz + sx * sy * sz;
+}
+static void quat_mul(const float a[4], const float b[4], float out[4]) {   // a then b... as a * b
+    out[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+    out[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+    out[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+    out[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+}
+
+static void mef_spawn(void* pl, const MefElement& e, uint32_t& seed) {
+    void* target = pl;
+    if (e.target == 0x0A || e.target == 0x0B) target = api->players->own_weapon_model(pl, 0);   // the held Yamato
+    else if (e.target == 0x14 || e.target == 0x15) return;   // the long weapon (summoned swords): no model
+    if (!target) return;
+    float deg[3];
+    for (int k = 0; k < 3; ++k) deg[k] = e.rot[k] + (e.rnd[k] ? (rnd_unit(seed) * 2.0f - 1.0f) * e.rnd[k] : 0.0f);
+    float q[4];
+    euler_quat(deg, q);
+    const uint32_t material = e.material ? api->game->ground_material(pl) : 0xFFFFFFFFu;
+    if (e.konst) {
+        api->game->effect_joint(e.path, target, e.bone, e.ofs, q, kFxGroup, material);
+        return;
+    }
+    // placed: the target's position, the offset turned by his yaw
+    const float* p = &at<float>(target, pf::kPos);
+    const float yaw = at<float>(pl, pf::kRotNow), c = std::cos(yaw), s = std::sin(yaw);
+    float pos[4] = {p[0] + e.ofs[0] * c + e.ofs[2] * s, p[1] + (e.ground ? 0.0f : e.ofs[1]), p[2] - e.ofs[0] * s + e.ofs[2] * c, 0.0f};
+    const float qy[4] = {0.0f, std::sin(yaw * 0.5f), 0.0f, std::cos(yaw * 0.5f)};
+    float rot[4];
+    quat_mul(qy, q, rot);
+    api->game->effect(e.path, pl, 0x14, kFxGroup, material, 1, pos, rot);
+}
+
+void motion_effects_update(void* pl, VergilFields* f) {
+    if (api->version < 15) return;
+    const uint32_t m = motion_word(pl);
+    const float fr = frame(pl);
+    const bool fresh = m != f->fx_motion || fr < f->fx_frame;   // a new motion, or it started over
+    const float from = fresh ? -1.0f : f->fx_frame;
+    f->fx_motion = (uint16_t)m;
+    f->fx_frame = fr;
+    uint32_t seed = (uint32_t)api->frame_count() * 2654435761u ^ m * 40503u;
+    if (!seed) seed = 11;
+    for (const FxTrigger& t : kFxTriggers) {
+        if (t.motion != m) continue;
+        if ((float)t.frame <= from || (float)t.frame > fr) continue;
+        if (const MefElement* e = mef_element(t.work)) mef_spawn(pl, *e, seed);
+    }
+}
+
+// ---- the Judgement Cut charge glow and its perfect-timing cue (SE uPlayerVergil::updateDSlashChargeEffect 0x4EE2B0) ----
+// From cDSlashCtrl (ds_update): once melee has charged DSlash_EffectTameFrame (5) frames, a glow on the sheath (list 0x39
+// #0 ec130_06v0, createDSlashChargeEffect: on uPlWpVergilYamato::mpSheath, player effect id 7). When the just window
+// opens (mJustTime > 0: the motion's just frame reached while charging, or the 90-frame charge loop's), the glow goes and
+// the cue comes: a flash on him (#1 ec130_06v6, at joint 151) and the charged glow on the sheath (#5 ec130_06v4, id 8).
+// A just-release cut fired before the cue (attack 17 / 23) still flashes. All of it goes when the charge ends
+// (resetDSlashChargeEffect: ids 7-10). Group and material masks: all, as SE's calls. Not yet: SE 0x104 (charge) /
+// 0x105 / 0x106 (cue) sounds (V7), the DT versions (#0x5C / #0x5D on him, ids 9 / 10) and the hiding rules (V6).
+static void* fx_on(int index, void* parent) {
+    return api->game->effect_joint(kEfl39[index], parent, -1, nullptr, nullptr, 0xFFFFFFFFu, 0xFFFFFFFFu);
+}
+static void ds_fx_sheath(void* pl, int index, int id) {
+    void* sheath = api->players->own_weapon_model(pl, 1);
+    if (!sheath) return;
+    if (void* fx = fx_on(index, sheath)) api->game->register_effect(fx, pl, 1, id);   // EFCT_TYPE_ERASE_RESET
+}
+static void ds_fx_flash(void* pl) {
+    if (void* fx = fx_on(1, pl)) api->game->register_effect(fx, pl, 1, -1);
+}
+void ds_charge_fx_update(void* pl, VergilFields* f) {
+    if (api->version < 15) return;
+    const uint32_t atck = at<uint32_t>(pl, pf::kAtckId);
+    const bool jr_cut = atck == ds::kIdCutJr || atck == ds::kIdAirCutJr;
+    const bool begin = f->ds_fx_wait <= 0.0f && (f->ds_enable_seq || f->ds_tame_time > 0.0f);   // isBeginEffect
+    const bool comp = f->ds_just_time > 0.0f || f->ds_just_release;                            // isCompEffect
+    if (f->ds_update && (begin || comp) && !jr_cut) {                                          // isUpdateEffect
+        if (f->ds_fx_phase == 0) {
+            if (!begin) return;
+            ds_fx_sheath(pl, 0, 7);
+            f->ds_fx_ins = 0;
+            f->ds_fx_phase = 1;
+        } else if (f->ds_fx_phase == 1 && comp) {
+            api->game->kill_effect(pl, 7);
+            ds_fx_flash(pl);
+            ds_fx_sheath(pl, 5, 8);
+            f->ds_fx_ins = 1;
+            f->ds_fx_phase = 2;
+        }
+        return;
+    }
+    if (f->ds_fx_phase == 1 && !f->ds_fx_ins && jr_cut) ds_fx_flash(pl);
+    if (f->ds_fx_phase > 0)
+        for (int id = 7; id <= 10; ++id) api->game->kill_effect(pl, id);
+    f->ds_fx_phase = 0;
+}

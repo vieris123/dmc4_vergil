@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vergil's Yamato sheath: its two ribbons as chains (SE's rCnsTinyChain model\game\wp042\wp042_01, converted by
+     Albam to one .clt per tail). The sheath is attached by sdk/OwnObject from vergil.xml's <weapon>; ModelExtension
+     puts these chains on every model with this path. No collision file was converted for it. -->
+<extensions>
+  <model path="model\game\wp042\wp042_01">
+    <chain clt="model\game\wp042\wp042_01_00"/>
+    <chain clt="model\game\wp042\wp042_01_01"/>
+  </model>
+</extensions>
