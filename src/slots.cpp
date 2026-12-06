@@ -127,6 +127,9 @@ void __fastcall move_player_before(void* pl, void*) {
         round_trip_update(pl, f);
         same_time_push(pl, f);
         fe_charge_fx_update(pl, f);
+        trick_lag_update(pl, f);
+        dt_update(pl, f);
+        doppel_update(pl, f);
     }
     if (at<uint32_t>(pl, pf::kAtckId) == cb::kIdCombo) at<uint8_t>(pl, 0x20C8) = 1;   // Combo B: mIsFlipCancel
     if (VergilFields* f = fields_of(pl)) place_weapons(pl, f);
@@ -159,6 +162,7 @@ bool __fastcall move_action_lower(void* pl, void*) {
     case trick::kActTrickForward: trick_forward(pl); return true;
     case trick::kActDownGround: trick_down(pl, true); return true;
     case trick::kActDownAir: trick_down(pl, false); return true;
+    case 32: case 33: case 34: dt_action(pl, at<int>(pl, pf::kAction)); return true;   // DT on / off (devil.cpp)
     case 44: bw_jump_begin(pl); return true;   // the Beowulf jump (beowulf.cpp)
     case 45: bw_jump_air(pl); return true;
     }
@@ -306,11 +310,14 @@ extern const uint32_t kFormRows[4][14] = {
     {9, fm::kIdRain, 3, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0, 3, 0x6000001, 0, 0, 0, 0},
 };
 
-extern const uint32_t kTrickRows[4][14] = {
+// the fifth (ours, the user 2026-12-06: "put trick up on lockon-forward", as DMC5 Vergil): Trick Up on lock-on + forward +
+// style too (DX9 command 7, Dante's Air Trick input), registered last so it's tried before the plain air trick
+extern const uint32_t kTrickRows[5][14] = {
     {6, trick::kIdTrickUp, 3, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 3, 3, 0x4000005, 0x6000005, 0, 0, 0},
     {4, trick::kIdAirTrick, 3, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0x13, 3, 0x6000001, 0, 0, 0, 0},
     {4, trick::kIdTrickSide, 3, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0, 3, 0x6000001, 0, 0, 0, 0},
     {4, trick::kIdTrickDown, 3, 1, 8, 0xFFFFFFFF, 0xFFFFFFFF, 0, 3, 0x6000001, 0, 0, 0, 0},
+    {4, trick::kIdTrickUp, 3, 1, 7, 0xFFFFFFFF, 0xFFFFFFFF, 0, 3, 0x4000005, 0x6000005, 0, 0, 0},
 };
 
 // 37 hitMessage (his attack hit something; the base slot sets the hit flag): notes the enemy for the Judgement Cut's
@@ -348,7 +355,10 @@ void __fastcall set_action_upper(void* pl, void*, int action) {
     // jump cancel (the user, 2026-12-05). A move registers its own after this (its phase 0 runs later in the tick)
     player_fx_kill(pl, 12);
     player_fx_kill(pl, kJceFxId);   // Judgement Cut End's (SE EFCT_TYPE_ERASE_ACT_CHG)
+    player_fx_kill(pl, kJceHaloId);  // and its ground halo (SE id 11, also ERASE_ACT_CHG): it stayed on after a trick
+                                     // cancel (the user, 2026-12-06)
     VergilFields* f = fields_of(pl);
+    if (f) f->dt_effect_fix = 0;   // SE setActionUpperBdy clears mDevilEffectFix
     if (f) jce_show(pl, f);   // Judgement Cut End hid him: any action change shows him again
     if (f && f->clear_on_action) {
         f->clear_on_action = 0;
@@ -359,6 +369,10 @@ void __fastcall set_action_upper(void* pl, void*, int action) {
 
 extern const dmc4_player_slot kSlots[] = {
     {37, reinterpret_cast<void*>(&hit_message)},
+    {85, reinterpret_cast<void*>(&dt_enabled)},
+    {134, reinterpret_cast<void*>(&is_devil_trigger)}, {137, reinterpret_cast<void*>(&dt_down_val)},
+    {138, reinterpret_cast<void*>(&dt_hp_recover)},    {139, reinterpret_cast<void*>(&dt_keep_frames)},
+    {144, reinterpret_cast<void*>(&check_devil_trigger)},
     {102, reinterpret_cast<void*>(&set_action_upper)},
     {106, reinterpret_cast<void*>(&battle_footwork)}, {108, reinterpret_cast<void*>(&check_atck_etc)},
     {110, reinterpret_cast<void*>(&check_atck_sub)},

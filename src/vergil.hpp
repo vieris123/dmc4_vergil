@@ -119,8 +119,42 @@ struct VergilFields {
     uint8_t bw_charging;         // a Beowulf charge loop is on (its gauntlet glow scrolls at the level's speed)
     uint8_t jce_pad[5];
     float bw_uv[4];              // the gauntlet glow materials' scroll (SE mBW_UVanimMaterial[0-3]'s frame / 400)
+    // ours: the lock-on target's position trailing the real one (tricks.cpp trick_lag_update), where the air trick aims
+    void* lag_target;            // the target lag_point follows (reset to its position when the target changes)
+    float lag_point[3];
+    // Devil Trigger (devil.cpp; SE mDevilType / mDevilTypeReq / mChgDevilTypeTimer / mReserveDevilTrigger / mDevilEffectFix)
+    uint8_t dt_type;             // the form shown: 0 human, 1 NORMAL (pl032), 2 GENUINE (pl033, with Beowulf)
+    uint8_t dt_req;              // the form asked for; isDevilTrigger (slot 134) = dt_req != 0
+    uint8_t dt_reserve;          // a DT press waiting for an air trick / Trick Up / Judgement Cut End to end
+    uint8_t dt_effect_fix;       // DT Lunar Phase keeps its DT effects if DT ends during it
+    uint8_t dt_wings;            // NORMAL's wings out (Yamato air attacks; landing puts them away)
+    uint8_t dt_pad[3];
+    float dt_timer;              // the change's countdown: 32 in, 25 out; the models swap at 10
+    uint8_t dt_pad2[4];
+    // the Doppelganger (doppel.cpp; ours, DMC5 Vergil's: the user 2026-12-06): his inputs each tick, which the clone
+    // plays back after its mode's delay (kept here, in the player object, so a rollback rewinds them)
+    struct DgInput {
+        uint32_t on;             // interface buttons (+0x140C)
+        float yaw;               // the stick's world yaw (+0x1420)
+        uint8_t level;           // the stick's level 0-2 (+0x141C)
+        uint8_t dgtl;            // its digital directions (+0x1424)
+        uint8_t pad[2];
+    };
+    void* dg_clone;              // the clone: made on his first tick in a room (as Nero's stand in his setup), kept
+    uint8_t dg_mode;             // 0 put away (hidden, idle); else the d-pad direction of its delay: 1 up, 2 right, 3 left
+    uint8_t dg_weapon_pending;   // give it his held weapon once its weapons exist
+    uint8_t dg_made;             // tried to make it this room (one try: a failure doesn't retry every tick)
+    uint8_t dg_pad;
+    float dg_tap_timer;          // a second press of the same direction within this recalls it
+    float dg_grace;              // ticks after a call / recall it takes no input (he repositions)
+    uint16_t dg_head;            // the ring's next entry
+    uint16_t dg_pad3;
+    uint32_t dg_count;           // entries recorded
+    uint32_t dg_start;           // the first entry it may play: none from before a grace ended, none it already played
+    DgInput dg_hist[64];
+    uint8_t dg_pad2[4];
 };
-static_assert(sizeof(VergilFields) == 400, "keep the size a multiple of 16");
+static_assert(sizeof(VergilFields) % 16 == 0, "keep the size a multiple of 16");
 
 // ---- his slots (DX9 Dante's vtable numbering; SE uPlayerVergil's numbers in Vibed/RE/vergil_se.md) ----
 // The DX9 uPlayer fields they use (dmc4_hook sdk/uPlayer.hpp): the action phase mBdyAction[1].phase +0x1504, the
@@ -147,6 +181,9 @@ struct SeWindow { uint16_t motion; uint8_t bit; uint16_t work; uint16_t from, to
 
 // rPlayerParamVergil::mAirTrick (SE chartbl\pl030param; Vibed/RE/pl030param_fields.json), as constants for now
 namespace trick {
+// ours (the user, 2026-12-06: "lag behind enemy's position a bit for more interesting positioning"): the air trick aims
+// at a point that follows the lock-on target at this share a tick, about kLagKeep / (1 - kLagKeep) ticks behind a moving one
+constexpr float kLagKeep = 0.85f;
 constexpr float kWarpFrame = 5.0f, kNextWait = 1.0f, kGroundY = 200.0f, kOffsetY = -150.0f, kOffsetZAir = 85.0f,
                 kLimitFrame = 20.0f;
 constexpr float kUpRange = 270.0f, kUpFrame = 2.0f, kUpStickMove = 30.0f, kUpAfterSpeedY = 18.0f, kUpAfterGravity = -0.1f;
@@ -334,7 +371,7 @@ extern const SeWindow kCutChain[14];   // se_events.cpp: the plugin's Judgement 
 extern const uint32_t kActions[13 * 2];
 extern const uint32_t kSwordRow[14];
 extern const uint32_t kFormRows[4][14];
-extern const uint32_t kTrickRows[4][14];
+extern const uint32_t kTrickRows[5][14];
 extern const dmc4_player_slot kSlots[];
 extern const int kSlotCount;
 extern int g_cut_cls;
@@ -380,6 +417,23 @@ float se_begin(uint32_t motion, uint8_t bit);
 
 // ---- tricks.cpp ----
 void trick_point(void* pl, VergilFields* f, bool first, float out[3]);
+void trick_lag_update(void* pl, VergilFields* f);
+// devil.cpp
+bool __fastcall dt_enabled(void*, void*);
+bool __fastcall is_devil_trigger(void* pl, void*);
+float __fastcall dt_down_val(void* pl, void*);
+float __fastcall dt_hp_recover(void*, void*);
+float __fastcall dt_keep_frames(void*, void*);
+bool __fastcall check_devil_trigger(void* pl, void*);
+void dt_update(void* pl, VergilFields* f);
+uint32_t dt_body_parts(void* pl, const VergilFields* f);
+void dt_action(void* pl, int action);
+uint32_t fx_group(void* pl, uint32_t g);
+// doppel.cpp
+void doppel_input(void* pl, void*);
+void doppel_update(void* pl, VergilFields* f);
+bool is_clone(void* pl);
+bool clone_hidden(void* pl);
 void air_trick(void* pl);
 void trick_up(void* pl);
 void trick_down(void* pl, bool ground);
@@ -457,6 +511,8 @@ void __fastcall flip(void* pl, void*);
 namespace wp {   // SE uPlWeapon::ID
 constexpr int kYamato = 10, kBeowulf = 11, kForceEdge = 12, kGenEi = 13;
 constexpr const char* kForceEdgeModel = "model\\game\\wp043\\wp043";
+// a Doppelganger's (SE uPlWpVergilForceEdgeVision: the rim-glow afterimage copy)
+constexpr const char* kForceEdgeVisionModel = "model\\game\\wp043\\wp043_v";
 }
 void register_weapons();
 // Force Edge's coded moves (forceedge.cpp): ids as SE's (Lv2 where SE has two: all skills unlocked)
@@ -496,6 +552,9 @@ void model_fx(void* pl, void* model, int index, int id, uint32_t group = 0);   /
 // Judgement Cut End (jce.cpp): its row, tick and shells; jce_start = SE's same-time push into it (drive.cpp)
 constexpr uint32_t kIdJce = 31;
 constexpr int kJceFxId = 13;   // its effects on him: erased on an action change (slots.cpp set_action_upper)
+// JCE's ground halo (SE id 11). Ours 17: 7-11 are the Judgement Cut charge's (effects.cpp kills 7-11 when the charge
+// display ends, and holding melee for JCE starts a charge: the halo died 25-40 frames in instead of looping to free0)
+constexpr int kJceHaloId = 17;
 void register_jce();
 void jce_tick(void* pl, uint32_t id);
 void jce_show(void* pl, VergilFields* f);

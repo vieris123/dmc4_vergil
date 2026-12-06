@@ -47,6 +47,12 @@ void body_parts() {
         if (!p || !api->players->class_fields(p)) continue;
         uint32_t& disp = at<uint32_t>(p, 0x13C);
         disp = (disp & ~kBodyPartsMask) | body_parts_for(p);   // Beowulf's gauntlets when held (weapons.cpp)
+        const auto* f = static_cast<const VergilFields*>(api->players->class_fields(p));
+        void* c = f ? f->dg_clone : nullptr;   // his Doppelganger: its own weapon and form
+        if (c && api->version >= 17 && api->players->clone_alive(c) && api->players->class_fields(c)) {
+            uint32_t& cd = at<uint32_t>(c, 0x13C);
+            cd = (cd & ~kBodyPartsMask) | body_parts_for(c);
+        }
     }
 }
 
@@ -118,6 +124,7 @@ DMC4_PLUGIN_EXPORT int dmc4_plugin_init(const dmc4_api* a, dmc4_plugin* s, dmc4_
     register_drive();
     register_beowulf();
     register_jce();
+    if (api->version >= 17) api->players->add_input_tick(self, doppel_input, nullptr);   // the Doppelganger (doppel.cpp)
     dmc4_shell_class form = {};
     form.size = sizeof form;
     form.name = "SSwordFormation";

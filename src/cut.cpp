@@ -384,6 +384,10 @@ bool cut_begin(void* pl, VergilFields* f) {
     // after he has touched down, nearly always; it stays the air cut, with its rise, through the Trick Down's landing
     const bool from_drop = f->down_air_jdc && at<int>(pl, pf::kAction) == trick::kActDownAir;
     f->down_air_jdc = 0;
+    // ...and it counts as landed for the air attack count (SE's landing zeroes it): each air cut adds 5 (the attack +
+    // DSlash1_Count) and the rise is 6 - 0.3 x (count - 1), so a Trick Down -> JDC loop lost its bounce and then fell
+    // faster each round (the user, 2026-12-06: "jdc cancelling trick down falls too fast")
+    if (from_drop) at<uint8_t>(pl, ds::kJumpAtckCnt) = 0;
     const bool land = (at<uint32_t>(pl, pf2::kActStat) & 1) != 0 && !from_drop;
     const uint32_t id = f->ds_just_release ? (land ? ds::kIdCutJr : ds::kIdAirCutJr) : (land ? ds::kIdCut : ds::kIdAirCut);
     ds_post_set_action_atck(f);   // clears the request (SE: setActionAtck's postSetActionAtck)

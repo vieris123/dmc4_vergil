@@ -851,8 +851,9 @@ void bw_jump_air(void* pl) {   // action 45
 // drives some (Left Straight 0; Right Body, Straight, Rising Sun 2; Hyakuretsu, Whirlwind 1: at UVspeedLv0-2 = -5 / -10
 // / -20 while it charges; Starfall 3, Kick 13 and Lunar Phase 3 + 1 at 1) skipping frames 91-308 (UVCutFrame), the others
 // held at frame 100; the release resets them. DX9 has no material animation: the scroll goes into the material's UV
-// offset (cMaterialStandard +0xB0 / +0xB4, as uPlWpLucifer::moveUvScr 0x834B30 / uPlWpPandora's do). Which axis SE's
-// CBMaterial value moves isn't known: V here.
+// offset (cMaterialStandard +0xB0 / +0xB4, as uPlWpLucifer::moveUvScr 0x834B30 / uPlWpPandora's do). The MRL track is
+// SE's base UV offset (cbuffer 0x6C80120A, setBaseUVOffset), keys (0, 0) -> (1, 0): U, +0xB0 (Albam-side, 2026-12-06).
+// The game applies it only on materials with the record's uvscroll_enable bit (word 0 bit 30), which the conversion sets.
 void bw_uv_update(void* pl, VergilFields* f) {
     constexpr int kMat[4] = {15, 16, 14, 13};
     constexpr float kRate = 1.0f / 400.0f, kCut0 = 91.0f / 400.0f, kCut1 = 308.0f / 400.0f, kHeld = 100.0f / 400.0f;
@@ -896,6 +897,6 @@ void bw_uv_update(void* pl, VergilFields* f) {
         // by index: Pandora / Lucifer match the material's id byte (+6), which his converted body leaves 0 on every
         // material (checked in the game 2026-12-06)
         for (int s = 0; s < 4; ++s)
-            if (static_cast<int>(i) == kMat[s]) *reinterpret_cast<float*>(m + 0xB4) = f->bw_uv[s];
+            if (static_cast<int>(i) == kMat[s]) *reinterpret_cast<float*>(m + 0xB0) = f->bw_uv[s];
     }
 }

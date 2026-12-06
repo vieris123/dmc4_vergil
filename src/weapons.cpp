@@ -30,7 +30,7 @@ void place_force_edge(void* pl, bool shown) {
     if (!x) return;
     if (!x->model || api->weapons->model_owner(x->model) != pl) {
         if (!shown) return;   // made when first held
-        x->model = api->weapons->attach_model(pl, wp::kForceEdgeModel, 152);
+        x->model = api->weapons->attach_model(pl, is_clone(pl) ? wp::kForceEdgeVisionModel : wp::kForceEdgeModel, 152);
         if (!x->model) return;
         x->parts = api->weapons->model_parts(x->model);
         if (!x->parts) x->parts = 0xFFFFFFFFu;
@@ -148,8 +148,9 @@ void place_weapons(void* pl, VergilFields* f) {
     if (!weapons_api()) return;
     const int held = api->weapons->short_id(pl);
     const int shown = display_weapon(pl, f, held);
-    show_yamato(pl, f, shown != wp::kBeowulf);
-    place_force_edge(pl, shown == wp::kForceEdge && !f->rt_out);   // not while Round Trip has it
+    const bool away = clone_hidden(pl);   // a Doppelganger put away (doppel.cpp): no swords either
+    show_yamato(pl, f, shown != wp::kBeowulf && !away);
+    place_force_edge(pl, shown == wp::kForceEdge && !f->rt_out && !away);   // not while Round Trip has it
     if (held != f->held_prev) {
         if (held != wp::kYamato) ds_reset(f);
         if (f->held_prev) replay_weapon_motion(pl);   // not at his first tick
@@ -202,6 +203,7 @@ int battle_footwork_motion(void* pl) {
 // = parts 11-14 (the gauntlets / greaves) on, 0 / 7 / 15 off; else the reverse
 uint32_t body_parts_for(void* pl) {
     const VergilFields* f = fields_of(pl);
+    if (f && f->dt_type) return dt_body_parts(pl, f);   // the DT models' own parts (devil.cpp)
     const int shown = f && f->disp_weapon ? f->disp_weapon : held_weapon(pl);
     return shown == wp::kBeowulf ? 0x7F7Eu : 0x87FFu;
 }

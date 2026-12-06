@@ -212,7 +212,7 @@ void throw_sword(void* pl, VergilFields* f, bool air) {
             if (n > 0.0f) for (int k = 0; k < 3; ++k) x->vel[k] = d[k] / n * kSpeed;
         }
     }
-    api->shells->set_model(s, kModel);
+    api->shells->set_model(s, is_clone(pl) ? wp::kForceEdgeVisionModel : kModel);   // a Doppelganger's: the afterimage copy
     set_spin(s, yaw);
     api->shells->set_collision(s, kCol, kAtk, 9999.0f, 1);   // the throw's own group, until the return
     shell_fx(s, kFxSword, true);

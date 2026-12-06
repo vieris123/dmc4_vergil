@@ -1,9 +1,32 @@
 // tricks.cpp: the tricks (V3 M3; SE uPlayerVergil::moveAct_AirTrick_*).
 #include "vergil.hpp"
 
+// every tick (slots.cpp move_player_before): the lock-on target's trailing position, reset when the target changes
+void trick_lag_update(void* pl, VergilFields* f) {
+    float t[3];
+    // only while lock-on is held: lockon_target asks the game's getLockOnTarget(1, ...), which picks a target as a side
+    // effect; called every tick without lock-on it broke Trick Up (2026-12-06)
+    void* target = (at<uint32_t>(pl, pf::kBtnOn) & 0x10) ? api->players->lockon_target(pl, t) : nullptr;
+    if (!target || target != f->lag_target) {
+        f->lag_target = target;
+        if (target) std::memcpy(f->lag_point, t, 12);
+        return;
+    }
+    const float k = 1.0f - std::pow(trick::kLagKeep, delta(pl));
+    for (int i = 0; i < 3; ++i) f->lag_point[i] += (t[i] - f->lag_point[i]) * k;
+}
+
+// the trick's aim: SE's is the target's lock-on point every tick; ours trails it (trick_lag_update)
+static bool lagged_point(void* pl, VergilFields* f, void* target, float out[3]) {
+    if (!target || f->lag_target != target) return false;
+    std::memcpy(out, f->lag_point, 12);
+    return true;
+}
+
 void trick_point(void* pl, VergilFields* f, bool first, float out[3]) {
     float t[3];
-    if (api->players->lockon_target(pl, t) == f->trick_target && f->trick_target) std::memcpy(f->trick_point, t, 12);
+    if (api->players->lockon_target(pl, t) == f->trick_target && f->trick_target)
+        if (!lagged_point(pl, f, f->trick_target, f->trick_point)) std::memcpy(f->trick_point, t, 12);
     const float* p = &at<float>(pl, pf::kPos);
     const float* tp = f->trick_point;
     const float dx = tp[0] - p[0], dy = tp[1] - p[1], dz = tp[2] - p[2];
@@ -33,6 +56,7 @@ void air_trick(void* pl) {   // action 36, SE moveAct_AirTrick_Normal 0x4D2530
         set_atck_id(pl, 0);
         f->trick_target = api->players->lockon_target(pl, f->trick_point);
         if (!f->trick_target) { api->players->set_action_footwork(pl, 10.0f, 1); return; }
+        lagged_point(pl, f, f->trick_target, f->trick_point);
         trick_point(pl, f, true, pt);
         f->trick_yaw = api->players->target_angle(pl, f->trick_point);
         rotate_request(pl, f->trick_yaw, trick::kTurnStart);

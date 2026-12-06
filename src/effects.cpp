@@ -11,23 +11,32 @@ static const char* const kEfl39[] = {
 };
 constexpr int kEfl39Count = (int)(sizeof kEfl39 / sizeof kEfl39[0]);
 // uPlayerVergil::getEffectGroupFlag 0x4EDBA0: 1 << (charge 0 / 10 / 20 + Concentration 0-2 + DT 3), plus bit 31 for the
-// normal costume. Charge / Concentration / DT: V6, so the base variant for now.
+// normal costume. Concentration is dropped (the user, 2026-12-06: callers keep their level-2 constants); DT shifts every
+// variant 3 bits up (fx_group).
 constexpr uint32_t kFxGroup = 0x80000001u;
+// the group a player's effect plays: `g` (0 = the base variant), its DT variant while his DT effects are on (SE: the
+// form shown, mDevilType, or mDevilEffectFix): bits 0-28 move 3 up, the costume bits 29-31 stay
+uint32_t fx_group(void* pl, uint32_t g) {
+    if (!g) g = kFxGroup;
+    const VergilFields* f = pl ? fields_of(pl) : nullptr;
+    if (!f || !(f->dt_type || f->dt_effect_fix)) return g;
+    return ((g & 0x1FFFFFFFu) << 3 & 0x1FFFFFFFu) | (g & 0xE0000000u);
+}
 // SE setEffectConst (following) / setEffectStayDir (placed) on a shell
 void shell_fx(dmc4_shell s, int id, bool follow, uint32_t group) {
     if (id >= 0 && id < kEfl39Count && api->shells->effect)
-        api->shells->effect(s, kEfl39[id], follow ? 1 : 0, group ? group : kFxGroup);
+        api->shells->effect(s, kEfl39[id], follow ? 1 : 0, fx_group(api->shells->owner(s), group));
 }
 // one following a player (createSSwordCircle's summon on him)
 void player_fx(void* pl, int id) {
-    if (id >= 0 && id < kEfl39Count) api->game->effect(kEfl39[id], pl, 0x14, kFxGroup, 0xFFFFFFFF, 0, nullptr, nullptr);
+    if (id >= 0 && id < kEfl39Count) api->game->effect(kEfl39[id], pl, 0x14, fx_group(pl, 0), 0xFFFFFFFF, 0, nullptr, nullptr);
 }
 
 // one on a joint of his (SE setEffectConst / setEffectStayQuat at a joint); id >= 0 registers it (EFCT_TYPE_ERASE_RESET)
 // so player_fx_end can finish it
 void player_fx_joint(void* pl, int index, int joint, int id) {
     if (index < 0 || index >= kEfl39Count) return;
-    void* fx = api->game->effect_joint(kEfl39[index], pl, joint, nullptr, nullptr, kFxGroup, 0xFFFFFFFFu);
+    void* fx = api->game->effect_joint(kEfl39[index], pl, joint, nullptr, nullptr, fx_group(pl, 0), 0xFFFFFFFFu);
     if (fx && id >= 0) api->game->register_effect(fx, pl, 1, id);
 }
 void player_fx_end(void* pl, int id) { api->game->finish_effect(pl, id); }
@@ -36,7 +45,7 @@ void player_fx_end(void* pl, int id) { api->game->finish_effect(pl, id); }
 void player_fx_reg(void* pl, int index, int id, bool ground, uint32_t group) {
     if (index < 0 || index >= kEfl39Count) return;
     const uint32_t material = ground ? api->game->ground_material(pl) : 0xFFFFFFFFu;
-    void* fx = api->game->effect(kEfl39[index], pl, 0x14, group ? group : kFxGroup, material, 0, nullptr, nullptr);
+    void* fx = api->game->effect(kEfl39[index], pl, 0x14, fx_group(pl, group), material, 0, nullptr, nullptr);
     if (fx && id >= 0) api->game->register_effect(fx, pl, 1, id);
 }
 void player_fx_kill(void* pl, int id) { api->game->kill_effect(pl, id); }
@@ -44,13 +53,13 @@ void player_fx_kill(void* pl, int id) { api->game->kill_effect(pl, id); }
 void player_fx_stay(void* pl, int index, const float* pos3, const float* quat4, int id, uint32_t group) {
     if (index < 0 || index >= kEfl39Count) return;
     const float pos[4] = {pos3[0], pos3[1], pos3[2], 0.0f};
-    void* fx = api->game->effect(kEfl39[index], pl, 0x14, group ? group : kFxGroup, 0xFFFFFFFF, 1, pos, quat4);
+    void* fx = api->game->effect(kEfl39[index], pl, 0x14, fx_group(pl, group), 0xFFFFFFFF, 1, pos, quat4);
     if (fx && id >= 0) api->game->register_effect(fx, pl, 1, id);
 }
 // one following a model of his (SE setEffectConst on a weapon), registered on him under id (-1: not)
 void model_fx(void* pl, void* model, int index, int id, uint32_t group) {
     if (!model || index < 0 || index >= kEfl39Count) return;
-    void* fx = api->game->effect(kEfl39[index], model, 0x14, group ? group : kFxGroup, 0xFFFFFFFF, 0, nullptr, nullptr);
+    void* fx = api->game->effect(kEfl39[index], model, 0x14, fx_group(pl, group), 0xFFFFFFFF, 0, nullptr, nullptr);
     if (fx && id >= 0) api->game->register_effect(fx, pl, 1, id);
 }
 // one following another unit (SE setEffectConst on an enemy)
@@ -118,7 +127,7 @@ static void mef_spawn(void* pl, const MefElement& e, uint32_t& seed) {
     euler_quat(deg, q);
     const uint32_t material = e.material ? api->game->ground_material(pl) : 0xFFFFFFFFu;
     if (e.konst) {
-        api->game->effect_joint(e.path, target, e.bone, e.ofs, q, kFxGroup, material);
+        api->game->effect_joint(e.path, target, e.bone, e.ofs, q, fx_group(pl, 0), material);
         return;
     }
     // placed: the target's position, the offset turned by his yaw
@@ -128,7 +137,7 @@ static void mef_spawn(void* pl, const MefElement& e, uint32_t& seed) {
     const float qy[4] = {0.0f, std::sin(yaw * 0.5f), 0.0f, std::cos(yaw * 0.5f)};
     float rot[4];
     quat_mul(qy, q, rot);
-    api->game->effect(e.path, pl, 0x14, kFxGroup, material, 1, pos, rot);
+    api->game->effect(e.path, pl, 0x14, fx_group(pl, 0), material, 1, pos, rot);
 }
 
 void motion_effects_update(void* pl, VergilFields* f) {

@@ -42,7 +42,9 @@ constexpr float kShellLife = 60.0f;
 // SE needs max Concentration for the move (etc 18), so its effects play that variant (Concentration 2); with the base
 // one (bit 0) most of the afterimage lines were off (the user, 2026-12-06: "no after images")
 constexpr uint32_t kGroup = 0x80000004u;
-constexpr float kVanishFrame = 78.0f;   // 0x121's frame where his hurt / push slots go off: he is gone until 0x122
+// he vanishes at 0x121's end: its dash runs on frames 80-97 (the hips 3 m forward, no root motion); his hurt / push
+// slots go off at 78, and hiding him there cut the dash (the user, 2026-12-06: "he disappears too early before the dash
+// ends")
 // Collision\pl030Shl groups / pl030Shl.atk entries
 constexpr int kGroupArea = 4, kGroupEnemy = 5, kAtkFind = 7, kAtkSlash = 8, kAtkHold = 11, kAtkImpact = 12;
 
@@ -259,23 +261,25 @@ void jce_tick(void* pl, uint32_t) {
         set_drawn(pl, f, true);
         f->jce_timer2 = 0.0f;
         f->timer0 = f->timer1 = 0.0f;
-        player_fx_reg(pl, 0x1A, 11, false, kGroup);   // id 11: SE's killEffectId(11) at free0 ends it (the ground halo)
+        // the ground halo: SE id 11, killEffectId(11) at free0 (ours kJceHaloId); SE passes the ground's material
+        // (getEfctMtrlFlg), which picks one of its surface variants (records 49 / 50, 63 / 64)
+        player_fx_reg(pl, 0x1A, kJceHaloId, true, kGroup);
         ++phase;
         break;
     case 1:
-        if (frame(pl) >= kVanishFrame) set_drawn(pl, f, false);   // ours: SE hides him by a means not found yet
         if (!(f->jce_flags & 1) && se_free(pl, f, 0x12)) {
             f->timer1 = kCreateShellFrame;
             f->jce_flags |= 1;
             // SE killEffectId(11) ends the ground halo (0x1A) at once; ours lets it fade (the user, 2026-12-06: it "ends too
             // abruptly")
-            player_fx_end(pl, 11);
+            player_fx_end(pl, kJceHaloId);
         }
         if (!(f->jce_flags & 8) && se_free(pl, f, 0x14)) {
             player_fx_reg(pl, 0x58, kJceFxId, false, kGroup);
             f->jce_flags |= 8;
         }
         if (motion_end(pl)) {
+            set_drawn(pl, f, false);   // ours: SE hides him by a means not found yet
             f->timer0 = kWaitFrame;
             f->jce_timer2 = kEnemyFixFrame;
             ++phase;

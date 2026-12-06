@@ -77,8 +77,10 @@ OVERRIDES = {
                      [_bits(gun="open"), 1]]},
     # Judgement Cut End's wind-up 0x121 (the user, 2026-12-06: "can't cancel jdce wind up with trick though, it's crucial
     # for a tech"): SE only buffers the trick (C_GUN) on frames 0-24, which never opens, so the press never came out.
-    # Ours: open there; the jump window as SE (open 0-59)
-    0x121: {"runs": [[_bits(jump="open", gun="open"), 25], [_bits(jump="open"), 35], [0, 1]]},
+    # Ours: open there; the jump window as SE (open 0-59). Then (the user, same day: "still can't trick down during the
+    # wind up"): the trick stays open through the whole wind-up, until the dash starts at frame 80 (Trick Down's back +
+    # style came after frame 25)
+    0x121: {"runs": [[_bits(jump="open", gun="open"), 60], [_bits(gun="open"), 20], [0, 1]]},
 }
 
 
