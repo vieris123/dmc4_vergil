@@ -116,6 +116,8 @@ DMC4_PLUGIN_EXPORT int dmc4_plugin_init(const dmc4_api* a, dmc4_plugin* s, dmc4_
     register_force_edge();
     register_round_trip();
     register_drive();
+    register_beowulf();
+    register_jce();
     dmc4_shell_class form = {};
     form.size = sizeof form;
     form.name = "SSwordFormation";

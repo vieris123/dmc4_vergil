@@ -22,10 +22,13 @@ void __fastcall long_weapon_change(void* pl, void*) {
     at<float>(pl, 0x16EC) = 1.2217305f;
 }
 
-// 142 checkWJumpBegin (SE 216 is uPlayer's): no air hike (Dante's 142 adds it)
-bool __fastcall wall_jump_begin(void* pl, void*) {
-    using Fn = bool(__fastcall*)(void*, void*);
-    return reinterpret_cast<Fn>(api->players->player_slot(142))(pl, nullptr);
+// 142 checkWJumpBegin (SE 216 is uPlayer's 0x803880): the double jump (JUMP_MODE_NORM_W_LO), allowed up to the action
+// table's wJumpCnt. SE Vergil has no double jump; ours runs Dante's table (one), so wherever an air move opened C_JUMP (SE opens it
+// for the enemy step: Starfall's dive 21-25, the air combos) a jump press gave Dante's double jump (the user, 2026-12-06:
+// "normal jump cancels starfall ... that shouldn't happen"). Refused: no double jump, as SE. The enemy step
+// (checkEmJumpBegin) is tried before this slot and reads no window; the wall jump (checkWallJumpBegin) is its own check.
+bool __fastcall wall_jump_begin(void*, void*) {
+    return false;
 }
 
 // 150 checkJumpBegin: Dante's (the jump, the lock-on jumps), without its Gilgamesh jump. With Gilgamesh held (+0x1DC0
@@ -40,6 +43,7 @@ bool __fastcall jump_begin(void* pl, void*) {
     using Fn = bool(__fastcall*)(void*, void*);
     const bool r = reinterpret_cast<Fn>(api->players->base_slot(character, 150))(pl, nullptr);
     held = keep;
+    if (r) bw_jump_redirect(pl);   // with Beowulf the neutral / forward / back jump is his flip (SE checkJumpBegin)
     return r;
 }
 
@@ -110,15 +114,19 @@ void __fastcall flip(void* pl, void*) { flip_step(pl, 0x102, 10.0f); }
 void __fastcall move_player_before(void* pl, void*) {
     using Fn = void(__fastcall*)(void*, void*);
     reinterpret_cast<Fn>(api->players->base_slot(character, 146))(pl, nullptr);
+    weapon_change_gate_off(pl);   // switching on every tick; the running attack stays drawn with its weapon (weapons.cpp)
     if (VergilFields* f = fields_of(pl)) {
         ds_update(pl, f);
         ds_charge_fx_update(pl, f);
         cut_hits_update(pl, f);
         ss_update(pl, f);
         turn_grace_update(pl, f);
+        bw_damage_update(pl, f);
+        bw_uv_update(pl, f);
         motion_effects_update(pl, f);
         round_trip_update(pl, f);
         same_time_push(pl, f);
+        fe_charge_fx_update(pl, f);
     }
     if (at<uint32_t>(pl, pf::kAtckId) == cb::kIdCombo) at<uint8_t>(pl, 0x20C8) = 1;   // Combo B: mIsFlipCancel
     if (VergilFields* f = fields_of(pl)) place_weapons(pl, f);
@@ -151,6 +159,8 @@ bool __fastcall move_action_lower(void* pl, void*) {
     case trick::kActTrickForward: trick_forward(pl); return true;
     case trick::kActDownGround: trick_down(pl, true); return true;
     case trick::kActDownAir: trick_down(pl, false); return true;
+    case 44: bw_jump_begin(pl); return true;   // the Beowulf jump (beowulf.cpp)
+    case 45: bw_jump_air(pl); return true;
     }
     using Fn = bool(__fastcall*)(void*, void*);
     return reinterpret_cast<Fn>(api->players->base_slot(character, 153))(pl, nullptr);
@@ -283,8 +293,9 @@ extern const uint32_t kActions[13 * 2] = {
 // his trick rows (kAtckDefTbl: attr, id, level, command kind, command, weapon, style, etc, as, cancel words x 5),
 // added in this order: each goes to the front, so Trick Down (lock-on + back + style, command 8) is tried first, then
 // Trick Side (lock-on + left / right + style: no command, check_atck_sub reads the stick), then the air trick (lock-on +
-// style in any direction, no command, as SE's row: DX9's command 2 refused a forward stick). Windows as SE's: C_GUN,
-// Trick Up C_JUMP.
+// style in any direction, no command, as SE's row: DX9's command 2 refused a forward stick). Windows as SE's: C_GUN;
+// Trick Up C_JUMP (SE) or C_GUN (ours, the user 2026-12-05: "trick up can't cancel a lot of moves": many open the trick
+// window but not the jump one, e.g. Starfall's dive): two cmdOr entries (bit 2), either open window is enough.
 // his summoned sword's row (SE row 65 'M': attr 8, the gun press, the C_GUN window like the tricks)
 extern const uint32_t kSwordRow[14] = {8, ss::kIdSword, 3, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0, 3, 0x6000001, 0, 0, 0, 0};
 // the formations' rows (SE rows 58 / 61-64: attr 9, their commands checked by form_inputs)
@@ -296,7 +307,7 @@ extern const uint32_t kFormRows[4][14] = {
 };
 
 extern const uint32_t kTrickRows[4][14] = {
-    {6, trick::kIdTrickUp, 3, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 3, 3, 0x4000001, 0, 0, 0, 0},
+    {6, trick::kIdTrickUp, 3, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 3, 3, 0x4000005, 0x6000005, 0, 0, 0},
     {4, trick::kIdAirTrick, 3, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0x13, 3, 0x6000001, 0, 0, 0, 0},
     {4, trick::kIdTrickSide, 3, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0, 3, 0x6000001, 0, 0, 0, 0},
     {4, trick::kIdTrickDown, 3, 1, 8, 0xFFFFFFFF, 0xFFFFFFFF, 0, 3, 0x6000001, 0, 0, 0, 0},
@@ -308,6 +319,7 @@ extern const uint32_t kTrickRows[4][14] = {
 // 0x4A7F30 reads them. Until 2026-12-05 this took the manager for the enemy, so last_hit never filled.
 void __fastcall hit_message(void* pl, void*, void* group, void* other) {
     if (VergilFields* f = fields_of(pl)) {
+        f->bw_hit = 1;   // Beowulf's moves (SE mIsHitMessage): Straight's dash stops, Lunar Phase's hit effect
         void* mgr = other ? *reinterpret_cast<void**>(static_cast<char*>(other) + 0x98) : nullptr;
         void* u = mgr ? *reinterpret_cast<void**>(static_cast<char*>(mgr) + 0xD8) : nullptr;
         combob_on_hit(pl, u);
@@ -331,7 +343,13 @@ void __fastcall set_action_upper(void* pl, void*, int action) {
     using Fn = void(__fastcall*)(void*, void*, int);
     reinterpret_cast<Fn>(api->players->base_slot(character, 102))(pl, nullptr, action);
     at<uint8_t>(pl, 0x20C8) = 0;   // mIsFlipCancel: SE's setActionUpperBdy clears it (Combo B sets it again)
+    // Beowulf's effect id 12 (Starfall's dive glow, Kick 13's, the charge glow) ends with the action, as SE's
+    // setActionUpperBdy ends the charge: the registration alone (EFCT_TYPE_ERASE_RESET) left Starfall's glow on after a
+    // jump cancel (the user, 2026-12-05). A move registers its own after this (its phase 0 runs later in the tick)
+    player_fx_kill(pl, 12);
+    player_fx_kill(pl, kJceFxId);   // Judgement Cut End's (SE EFCT_TYPE_ERASE_ACT_CHG)
     VergilFields* f = fields_of(pl);
+    if (f) jce_show(pl, f);   // Judgement Cut End hid him: any action change shows him again
     if (f && f->clear_on_action) {
         f->clear_on_action = 0;
         clear_speed(pl);

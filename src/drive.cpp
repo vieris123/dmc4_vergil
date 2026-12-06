@@ -306,26 +306,68 @@ void over_drive_tick(void* pl, uint32_t) {
 
 } // namespace
 
+// style + melee (one pressed this tick, the other held) in a grounded attack whose trick window (mMotCncl[C_GUN] mStat
+// 2, the cancel gate on) is open, with `weapon` in hand: Over Drive (Force Edge) / Kick 13 (Beowulf)
+bool trick_window_cancel(void* pl, VergilFields* f, int weapon) {
+    if (at<int>(pl, pf::kAction) != 12 || held_weapon(pl) != weapon || f->rt_out) return false;
+    const uint32_t atck = at<uint32_t>(pl, pf::kAtckId);
+    // Over Drive doesn't cancel itself (SE etc 14); Kick 13 does (the user, 2026-12-05: spamming it "just buffers another
+    // one after it instead of cancelling into it"; its trick window opens at frame 5)
+    if (atck == kIdOverDrive || atck == kIdDrive) return false;
+    // Rapid Slash (28 / DT 29, its MoveDef dashes and ends 0x82-0x85) at any point, its dash too (the user, 2026-12-05:
+    // "cancelling in the middle of rapid slash"; every window is shut there)
+    const bool rapid = atck == 28 || atck == 29 || (atck >= 0x82 && atck <= 0x85);
+    if (!rapid && (!at<uint8_t>(pl, pf::kCancelGate) || at<int>(pl, 0x30C0 + 6 * 0x2C + 4) != 2)) return false;
+    const uint32_t on = at<uint32_t>(pl, pf::kBtnOn), trg = at<uint32_t>(pl, pf::kBtnTrg);
+    const bool input = ((trg & 0x200) && (on & 1)) || ((trg & 1) && (on & 0x200));
+    return input && at<float>(pl, pf::kVelY) <= 0.0f && api->players->is_land(pl);
+}
+
 // SE's same-time push (resetSameTimePushTimer 0x4DB880 / updateSameTimePushTimer 0x4DDAC0): Force Edge's A combo hits
 // (53-55) and B combo's first (56) open a 2-tick window as they start; style pressed in it with melee still held, on the
 // ground with Force Edge in hand, turns the move into Over Drive at once. So melee a moment before style still gives
 // Over Drive, where command 81 alone needs style held first (the user, 2026-12-05: Drive "finicky to land" without it).
-// Not ported: Beowulf's (41) and the Yamato's (31) pushes, the air trick's window.
+// The Yamato's push (A combo hits 1-4 -> Judgement Cut End 31, jce.cpp) needs no DT / Concentration here (SE: etc 18;
+// the user 2026-12-06, for testing). Not ported: the air trick's window.
 void same_time_push(void* pl, VergilFields* f) {
     // ours (the user, 2026-12-05: Drive "finicky" when style comes first): style alone is Trick Up at once, which sets the
     // air status on its first tick but rises only at its free0 (frame 9); melee in that wind-up gave a Helm Breaker from
     // the floor and never Over Drive. Now melee there with style still held cancels it into Over Drive (Trick Up refunded)
     if (at<int>(pl, pf::kAction) == trick::kActTrickUp && at<int>(pl, pf::kPhase) == 1 &&
         (at<uint32_t>(pl, pf::kBtnTrg) & 1) && (at<uint32_t>(pl, pf::kBtnOn) & 0x200) &&
-        held_weapon(pl) == wp::kForceEdge && !f->rt_out) {
+        ((held_weapon(pl) == wp::kForceEdge && !f->rt_out) || held_weapon(pl) == wp::kBeowulf)) {
         if (f->trick_up_count) --f->trick_up_count;
         set_land_stat(pl, true);
+        if (held_weapon(pl) == wp::kBeowulf) {   // Kick 13: the same input as Over Drive (V5.3)
+            api->players->set_action_atck(pl, bw::kIdKick13);
+            kick13_tick(pl, bw::kIdKick13);
+            return;
+        }
         api->players->set_action_atck(pl, kIdOverDrive);
         over_drive_tick(pl, kIdOverDrive);
         return;
     }
+    // ours (the user, 2026-12-05: "can't cancel from rapid slash or any grounded yamato moves to drive"): Over Drive also
+    // cancels a grounded attack wherever the trick window (C_GUN) is open, not only where its own (C_COMMAND) is: style
+    // is part of its input, and SE's lock-off Drive tech already cancels through the trick press. Rapid Slash's end keeps
+    // C_COMMAND and C_JUMP shut until frame ~108 but the trick open from its start. Style + melee in either order
+    if (trick_window_cancel(pl, f, wp::kForceEdge)) {
+        api->players->set_action_atck(pl, kIdOverDrive);
+        over_drive_tick(pl, kIdOverDrive);
+        return;
+    }
+    if (trick_window_cancel(pl, f, wp::kBeowulf)) {   // Kick 13 gets what Over Drive gets (the user, 2026-12-05)
+        api->players->set_action_atck(pl, bw::kIdKick13);
+        kick13_tick(pl, bw::kIdKick13);
+        return;
+    }
     const uint32_t atck = at<int>(pl, pf::kAction) == 12 ? at<uint32_t>(pl, pf::kAtckId) : 0;
-    const bool pushable = atck == 53 || atck == 54 || atck == 55 || atck == 56;
+    // SE's pushes: Force Edge's A combo / B combo 0 -> Over Drive; Beowulf's Left Straight, Right Body, Whirlwind and
+    // Straight -> Kick 13 (updateSameTimePushTimer from their P1)
+    const bool bw_push = atck == bw::kIdLeftStraight || atck == bw::kIdRightBody || atck == bw::kIdWhirlwind ||
+                         atck == bw::kIdStraight;
+    const bool yamato_push = atck >= 1 && atck <= 4;   // the Yamato's A combo -> Judgement Cut End (SE: setBasicLandAction)
+    const bool pushable = atck == 53 || atck == 54 || atck == 55 || atck == 56 || bw_push || yamato_push;
     if (!pushable) {
         f->push_atck = 0;
         f->push_timer = 0.0f;
@@ -337,14 +379,80 @@ void same_time_push(void* pl, VergilFields* f) {
     }
     if (f->push_timer <= 0.0f) return;
     const bool melee = (at<uint32_t>(pl, pf::kBtnOn) & 1) != 0, style = (at<uint32_t>(pl, pf::kBtnTrg) & 0x200) != 0;
-    if (melee && style && at<float>(pl, pf::kVelY) <= 0.0f && api->players->is_land(pl) &&
-        held_weapon(pl) == wp::kForceEdge && !f->rt_out) {
-        f->push_timer = 0.0f;
-        api->players->set_action_atck(pl, kIdOverDrive);
-        over_drive_tick(pl, kIdOverDrive);
-        return;
+    if (melee && style && at<float>(pl, pf::kVelY) <= 0.0f && api->players->is_land(pl)) {
+        if (yamato_push && held_weapon(pl) == wp::kYamato) {
+            f->push_timer = 0.0f;
+            set_land_stat(pl, true);
+            api->players->set_action_atck(pl, kIdJce);
+            jce_tick(pl, kIdJce);
+            return;
+        }
+        if (bw_push && held_weapon(pl) == wp::kBeowulf) {
+            f->push_timer = 0.0f;
+            api->players->set_action_atck(pl, bw::kIdKick13);
+            kick13_tick(pl, bw::kIdKick13);
+            return;
+        }
+        if (!bw_push && held_weapon(pl) == wp::kForceEdge && !f->rt_out) {
+            f->push_timer = 0.0f;
+            api->players->set_action_atck(pl, kIdOverDrive);
+            over_drive_tick(pl, kIdOverDrive);
+            return;
+        }
     }
     f->push_timer -= delta(pl);
+}
+
+// Force Edge's charge effects on the sword, each tick (SE uPlayerVergil::updateRoundTripEffect 0x4EE5B0 /
+// updateDriveEffect 0x4EE780):
+// - Round Trip's charge: melee held with Force Edge in hand (SE getCmdTameTime of command 30) for RountTrip_EffectFrame
+//   (30) ticks: 0x4C on the sword (id 14); at the full hold (the command's, kHold 105 here): it fades, 0x55 and 0x4D (id
+//   14). While the hold or Round Trip (63 / 64) is on; else they fade (killed when Force Edge isn't held). Ours: they
+//   also end once the sword is thrown (our thrown sword is a shell, the attached model hidden).
+// - Drive's charge loop (75, phase 2): 0x49 (id 16) at once, 0x4B at Drive_ChargeLv2 (60) and Lv3 (180); it fades
+//   when the loop ends.
+// Not ported: the charge sounds (V7), hiding them while he is see-through (setEffectTransId).
+void fe_charge_fx_update(void* pl, VergilFields* f) {
+    constexpr int kRtId = 14, kDriveId = 16;
+    constexpr uint16_t kRtEffectFrame = 30, kRtFull = 105;
+    const bool fe = held_weapon(pl) == wp::kForceEdge;
+    f->fe_hold = fe && melee_held(pl) ? (uint16_t)(f->fe_hold < 0xFFFF ? f->fe_hold + 1 : 0xFFFF) : 0;
+    void* sword = force_edge_model(pl);
+    // Round Trip
+    const uint32_t atck = at<int>(pl, pf::kAction) == 12 ? at<uint32_t>(pl, pf::kAtckId) : 0;
+    const bool rt_on = fe && !f->rt_out && sword && (f->fe_hold > 0 || atck == 63 || atck == 64);
+    if (!rt_on) {
+        if (f->rt_fx_phase > 0) {
+            if (fe) player_fx_end(pl, kRtId);
+            else player_fx_kill(pl, kRtId);
+        }
+        f->rt_fx_phase = 0;
+    } else if (f->rt_fx_phase == 0 && f->fe_hold >= kRtEffectFrame) {
+        model_fx(pl, sword, 0x4C, kRtId);
+        f->rt_fx_phase = 1;
+    } else if (f->rt_fx_phase == 1 && f->fe_hold >= kRtFull) {
+        player_fx_end(pl, kRtId);
+        model_fx(pl, sword, 0x55, -1);
+        model_fx(pl, sword, 0x4D, kRtId);
+        f->rt_fx_phase = 2;
+    }
+    // Drive
+    const bool drive_on = atck == kIdDrive && at<int>(pl, pf::kPhase) == 2 && f->timer0 > 0.0f && sword;
+    if (!drive_on) {
+        if (f->drive_fx_phase > 0) player_fx_end(pl, kDriveId);
+        f->drive_fx_phase = 0;
+        return;
+    }
+    if (f->drive_fx_phase == 0) {
+        model_fx(pl, sword, 0x49, kDriveId, 0xFFFFFFFFu);
+        f->drive_fx_phase = 1;
+    } else if (f->drive_fx_phase == 1 && f->timer0 >= kChargeLv2) {
+        model_fx(pl, sword, 0x4B, -1, 0xFFFFFFFFu);
+        f->drive_fx_phase = 2;
+    } else if (f->drive_fx_phase == 2 && f->timer0 >= kChargeLv3) {
+        model_fx(pl, sword, 0x4B, -1, 0xFFFFFFFFu);
+        f->drive_fx_phase = 3;
+    }
 }
 
 void register_drive() {

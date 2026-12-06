@@ -266,8 +266,9 @@ void trick_down(void* pl, bool ground) {   // SE moveAct_AirTrick_TrickDownGroun
 // Trick Side (action 40, SE moveAct_AirTrick_TrickSide 0x4D17B0): a short warp to the side, the heading curving round the
 // target. Changes from SE (the user, 2026-12-04): on lock-on + left / right + trick instead of SE's DT side roll (the
 // roll stays on jump), no Devil Trigger, the warp starts along the stick, and in the air too (ours: the warp holds his
-// height, then the air trick's air arrival (0x502, its windows open at once) with the slide easing off as on the ground
-// and no gravity, as the air trick hangs, then the fall; until 2026-12-04 he dropped into the fall right after the warp).
+// height, then the ground arrival (0x509 / 0x50A; the user, 2026-12-06: "use the ground anim for the side tricks"; the air
+// trick's air arrival 0x502 before) with the slide easing off as on the ground and no gravity, as the air trick hangs, then
+// the fall; until 2026-12-04 he dropped into the fall right after the warp).
 void trick_side(void* pl) {
     VergilFields* f = fields_of(pl);
     int& phase = at<int>(pl, pf::kPhase);
@@ -312,11 +313,8 @@ void trick_side(void* pl) {
         f->timer0 -= delta(pl);
         if (f->timer0 >= 0.0f) return;
         open_cancels(pl);
-        if (air) api->players->set_motion(pl, trick::kAirAir, 4, 3.0f, 0.0f, 1.0f);
-        else {
-            set_land_stat(pl, true);
-            api->players->set_motion(pl, right ? trick::kSideEndR : trick::kSideEndL, 5, 0.0f, 0.0f, 1.0f);
-        }
+        if (!air) set_land_stat(pl, true);
+        api->players->set_motion(pl, right ? trick::kSideEndR : trick::kSideEndL, 5, 0.0f, 0.0f, 1.0f);
         f->cut_prev_frame = 0.0f;
         ++phase;
         return;
@@ -332,7 +330,9 @@ void trick_side(void* pl) {
             api->players->calc_speed_xz(pl, f->trick_yaw);
             at<float>(pl, pf::kVelY) = 0.0f;
             at<float>(pl, pf::kAccY) = 0.0f;
-            if (!motion_end(pl)) return;
+            // the fall from the ground arrival's frame 10, where its windows open (the user, 2026-12-06: "transition into
+            // fall sooner to avoid the awkward grounded pose": the rest of 0x509 / 0x50A settles into the ground stance)
+            if (frame(pl) < trick::kSideAirFall && !motion_end(pl)) return;
             if (api->players->is_land(pl)) api->players->set_action_footwork(pl, 10.0f, 1);
             else api->players->set_action_fall(pl, 8, 20.0f, 0.0f, 1000000.0f);   // as the air trick's end
             return;

@@ -123,14 +123,33 @@ void register_weapons() {
 // bits 10-11 = 2: the blade in his right hand (joint 150), 0 / 1 = in the sheath; bit 13: the sheath in his left hand
 // (153), else at the hip (151); DT's sword parts: V6), Force Edge, and what a change does (SE setupShortWeaponChange
 // 0x4F84B0: the Judgement Cut's charge is dropped off the Yamato)
+// The weapon he's drawn with (ours, the user 2026-12-05: switching may happen on any tick, but "the weapon changed
+// mid-swing" was what felt wrong): the held one, except during an attack (action 12), which keeps the weapon it started
+// with until another attack starts; a MoveDef hand-off (attack ids 0x80+, the same move's next phase) keeps it too.
+// Only the drawing follows it (the Yamato / Force Edge models, Beowulf's gauntlets): the rows, charges and stances
+// follow the held weapon at once, so a press buffered during the old move starts the new weapon's move.
+int display_weapon(void* pl, VergilFields* f, int held) {
+    const bool attack = at<int>(pl, pf::kAction) == 12;
+    const uint8_t atck = attack ? static_cast<uint8_t>(at<uint32_t>(pl, pf::kAtckId) & 0xFF) : 0;
+    if (!atck) {
+        f->disp_weapon = static_cast<int8_t>(held);
+        f->disp_atck = 0;
+    } else if (atck != f->disp_atck) {
+        if (!(atck >= 0x80 && f->disp_atck)) f->disp_weapon = static_cast<int8_t>(held);
+        f->disp_atck = atck;
+    }
+    return f->disp_weapon;
+}
+
 void place_weapons(void* pl, VergilFields* f) {
     const uint32_t blade = api->players->motion_seq(pl, 0, 10, 2);
     const uint32_t sheath = api->players->motion_seq(pl, 0, 13, 1);
     api->players->own_weapon(pl, blade == 2 ? 150 : -1, sheath ? 153 : 151);
     if (!weapons_api()) return;
     const int held = api->weapons->short_id(pl);
-    show_yamato(pl, f, held != wp::kBeowulf);
-    place_force_edge(pl, held == wp::kForceEdge && !f->rt_out);   // not while Round Trip has it
+    const int shown = display_weapon(pl, f, held);
+    show_yamato(pl, f, shown != wp::kBeowulf);
+    place_force_edge(pl, shown == wp::kForceEdge && !f->rt_out);   // not while Round Trip has it
     if (held != f->held_prev) {
         if (held != wp::kYamato) ds_reset(f);
         if (f->held_prev) replay_weapon_motion(pl);   // not at his first tick
@@ -155,6 +174,21 @@ void weapon_change(void* pl) {
     }
 }
 
+// The switch on ticks the cancel gate (+0x1F50) is off, from slot 146: the game runs checkBeforeAction (slot 147, the
+// switch) only with it on. History (2026-12-05): added for Rapid Slash's dash into Over Drive, dropped as "overdone"
+// (the drawn weapon changed mid-swing), back with display_weapon keeping the running attack's weapon drawn (the user's
+// middle ground: "the switched-to weapon can still be charged ... while in the middle of a move from another weapon").
+void weapon_change_gate_off(void* pl) {
+    if (!weapons_api() || at<uint8_t>(pl, pf::kCancelGate) == 1) return;
+    if (at<uint32_t>(pl, pf::kBtnTrg) & 0x80) at<uint8_t>(pl, 0x1E78) = 1;
+    if (at<float>(pl, 0x1E70) <= 0.0f && at<uint8_t>(pl, 0x1E78) == 1) {
+        at<float>(pl, 0x1E70) = at<float>(at<void*>(pl, pf2::kPlParam), 0xDC);
+        at<uint8_t>(pl, 0x1E78) = 0;
+        api->weapons->change_short(pl, 1);
+    }
+    weapon_change(pl);
+}
+
 // 106 getBattleFootworkMotionNo (SE 173): by the held weapon, 0x200 Yamato / 0x300 Beowulf / 0x400 Force Edge
 int battle_footwork_motion(void* pl) {
     switch (held_weapon(pl)) {
@@ -164,8 +198,18 @@ int battle_footwork_motion(void* pl) {
     }
 }
 
-// his body's parts with the held weapon (SE setBeowulfParts 0x4F7DD0): Beowulf = parts 11-14 (the gauntlets / greaves)
-// on, 0 / 7 / 15 off; else the reverse
+// his body's parts with the drawn weapon (SE setBeowulfParts 0x4F7DD0, by the held one; ours by display_weapon): Beowulf
+// = parts 11-14 (the gauntlets / greaves) on, 0 / 7 / 15 off; else the reverse
 uint32_t body_parts_for(void* pl) {
-    return held_weapon(pl) == wp::kBeowulf ? 0x7F7Eu : 0x87FFu;
+    const VergilFields* f = fields_of(pl);
+    const int shown = f && f->disp_weapon ? f->disp_weapon : held_weapon(pl);
+    return shown == wp::kBeowulf ? 0x7F7Eu : 0x87FFu;
+}
+
+// Force Edge's attached model (the effects on the sword hang on it, as SE's on uPlWpVergilForceEdge)
+void* force_edge_model(void* pl) {
+    if (!weapons_api()) return nullptr;
+    void* w = api->weapons->of(pl, wp::kForceEdge);
+    auto* x = static_cast<FeFields*>(w ? api->weapons->fields(w) : nullptr);
+    return x && x->model && api->weapons->model_owner(x->model) == pl ? x->model : nullptr;
 }

@@ -96,8 +96,31 @@ struct VergilFields {
     dmc4_shell rt_shell;         // the thrown sword
     float push_timer;            // SE mSamePushTimer: ticks left for style (melee held) to turn the move into Over Drive
     uint32_t push_atck;          // the attack the push window was opened for
+    // Beowulf (beowulf.cpp; SE mBWSaveTimer / mChargeLv / mBW_GRK_RollNum / mIsHitMessage)
+    float bw_timer;              // the charge's ticks
+    uint8_t bw_level;            // the charge level reached (0-2, 3 = max)
+    uint8_t bw_just;             // released in a just window
+    uint8_t bw_roll;             // Lunar Phase rolls done (not reset at a ground start, as SE)
+    uint8_t bw_hit;              // his attack hit something since the move cleared it (hit_message)
+    uint8_t bw_hitfx;            // Lunar Phase's hit effect is out
+    uint8_t bw_fall;             // Lunar Phase's finish fell to -15 / Divine Dragon's air pose played
+    uint8_t bw_free;             // Lunar Phase's finish saw its free0
+    uint8_t bw_dmg;              // the just release's x1.5 is on his collision manager
+    int8_t disp_weapon;          // the weapon drawn: the held one, or during an attack the one it started with (weapons.cpp)
+    uint8_t disp_atck;           // the attack id (low byte) disp_weapon was taken for; 0 = none
+    uint8_t bw_pad[2];
+    // Judgement Cut End (jce.cpp; SE moveAtck_Yamato_D_Slash_Zetsu's mActTimer[2] / mActFlag[0-3] / mZanzouFlag1-2)
+    float jce_timer2;            // ticks before the enemies are held (Zetto_EnemyFixFrame)
+    uint8_t jce_flags;           // 1 free0 seen, 2 shell made, 4 enemies held, 8 effect at free2, 0x10 / 0x20 afterimages
+    uint8_t jce_hidden;          // he is hidden (his unit's UATTR_DRAW cleared) between the dash and the finish
+    // Force Edge's charge effects on the sword (drive.cpp fe_charge_fx_update; SE mRoundEffectPhase / mDriveEffectPhase)
+    uint8_t rt_fx_phase, drive_fx_phase;
+    uint16_t fe_hold;            // ticks melee has been held with Force Edge in hand (SE getCmdTameTime of command 30)
+    uint8_t bw_charging;         // a Beowulf charge loop is on (its gauntlet glow scrolls at the level's speed)
+    uint8_t jce_pad[5];
+    float bw_uv[4];              // the gauntlet glow materials' scroll (SE mBW_UVanimMaterial[0-3]'s frame / 400)
 };
-static_assert(sizeof(VergilFields) == 352, "keep the size a multiple of 16");
+static_assert(sizeof(VergilFields) == 400, "keep the size a multiple of 16");
 
 // ---- his slots (DX9 Dante's vtable numbering; SE uPlayerVergil's numbers in Vibed/RE/vergil_se.md) ----
 // The DX9 uPlayer fields they use (dmc4_hook sdk/uPlayer.hpp): the action phase mBdyAction[1].phase +0x1504, the
@@ -135,6 +158,7 @@ constexpr float kDownGRange = 180.0f, kDownGFrame = 3.0f, kDownGSpeedMag = 0.88f
 constexpr float kDownARange = 60.0f, kDownAFrame = 3.0f, kDownASpeedY = -120.0f, kDownASpeedMag = 0.85f,
                 kDownACarryKeep = 0.9f;
 constexpr float kSideRange = 100.0f, kSideFrame = 3.0f, kSideSpeedMag = 0.9f, kSideMoveRot = 75.0f;
+constexpr float kSideAirFall = 10.0f;   // ours: the air Trick Side falls from this arrival frame (0x509 / 0x50A's windows open)
 constexpr float kTurnStart = 0.34906587f, kTurnLockOn = 0.41887903f;   // cRotateCtrl::request / setLockOnTargetAngle
 // his trick motions (bank 5, pl030_02); their free0 / speed frames are SE's events (kSeWindows)
 constexpr int kAirStart = 0x500, kAirLand = 0x501, kAirAir = 0x502, kDownG = 0x504, kDownA = 0x505, kDownLand = 0x506,
@@ -383,7 +407,7 @@ bool cut_begin(void* pl, VergilFields* f);
 // ---- effects.cpp ----
 void motion_effects_update(void* pl, VergilFields* f);
 void ds_charge_fx_update(void* pl, VergilFields* f);   // the cut charge's glow and its perfect-timing cue, each tick   // his SE motion effects (slash trails), each tick
-void shell_fx(dmc4_shell s, int id, bool follow);
+void shell_fx(dmc4_shell s, int id, bool follow, uint32_t group = 0);   // group 0 = the base variant
 void player_fx(void* pl, int id);
 
 // ---- swords.cpp ----
@@ -450,13 +474,47 @@ int se_free(void* pl, VergilFields* f, uint8_t bit);
 void end_tick(void* pl, VergilFields* f);
 // Round Trip (roundtrip.cpp)
 void register_round_trip();
-void register_drive();   // Drive and Over Drive (drive.cpp)
+void register_drive();
+void register_beowulf();   // Beowulf's rows and ticks (beowulf.cpp)
+void rising_dragon_tick(void* pl, uint32_t id);
+void divine_dragon_tick(void* pl, uint32_t id);
+void kick13_tick(void* pl, uint32_t id);
+void bw_jump_redirect(void* pl);   // beowulf.cpp: the Beowulf jump (actions 44 / 45)
+void bw_jump_begin(void* pl);
+void bw_jump_air(void* pl);
+void bw_damage_update(void* pl, VergilFields* f);
+void bw_uv_update(void* pl, VergilFields* f);   // beowulf.cpp: the gauntlets' glow scroll, every tick   // beowulf.cpp: the just release's x1.5, every tick
+void player_fx_joint(void* pl, int index, int joint, int id);   // effects.cpp: list 0x39 #index on a joint (id >= 0: registered)
+void player_fx_end(void* pl, int id);
+// effects.cpp: following him, registered under id (-1: not); ground = only the records of the ground's material
+// (SE's setEffectConst with getEfctMtrlFlg: the stone dust / water splash / ... variants of a landing)
+void player_fx_reg(void* pl, int index, int id, bool ground = false, uint32_t group = 0);
+void player_fx_kill(void* pl, int id);
+void player_fx_stay(void* pl, int index, const float* pos3, const float* quat4, int id, uint32_t group = 0);   // placed
+void unit_fx(void* unit, int index, uint32_t group = 0);
+void model_fx(void* pl, void* model, int index, int id, uint32_t group = 0);   // following a model of his   // following another unit (an enemy)
+// Judgement Cut End (jce.cpp): its row, tick and shells; jce_start = SE's same-time push into it (drive.cpp)
+constexpr uint32_t kIdJce = 31;
+constexpr int kJceFxId = 13;   // its effects on him: erased on an action change (slots.cpp set_action_upper)
+void register_jce();
+void jce_tick(void* pl, uint32_t id);
+void jce_show(void* pl, VergilFields* f);
+namespace bw {
+constexpr uint32_t kIdLeftStraight = 0x20, kIdRightBody = 0x21, kIdHyakuretsu = 0x24, kIdWhirlwind = 0x25,
+                   kIdStarfall = 0x27, kIdStraight = 0x28, kIdKick13 = 0x29, kIdLunar = 0x2C, kIdLunarAir = 0x2D,
+                   kIdLunarAirDt = 0x2E, kIdLunarDt = 0x2F, kIdRisingSun = 0x31, kIdRisingDragon = 0x32,
+                   kIdDivine = 0x33, kIdDivineMax = 0x34;
+}   // Drive and Over Drive (drive.cpp)
 void same_time_push(void* pl, VergilFields* f);   // every tick: SE's style-while-melee-held push into Over Drive
 void round_trip_hold(bool vergil);                  // command 30's hold: 60 while a Vergil lives, else the game's 150
 void round_trip_update(void* pl, VergilFields* f);  // every tick: the thrown sword's clock and the recall
+bool trick_window_cancel(void* pl, VergilFields* f, int weapon);
 int held_weapon(void* pl);                          // the held short weapon's id (10 with a hook before API 16)
 void place_weapons(void* pl, VergilFields* f);      // each tick (slot 146): the Yamato, Force Edge, a change's effects
 void weapon_change(void* pl);                       // slot 147: the change buttons (SE's rules)
+void weapon_change_gate_off(void* pl);
+void* force_edge_model(void* pl);   // weapons.cpp: Force Edge's attached model, NULL if none
+void fe_charge_fx_update(void* pl, VergilFields* f);   // drive.cpp, each tick              // slot 146: the same on ticks the game skips slot 147
 int battle_footwork_motion(void* pl);
 uint32_t weapon_motion(void* pl, uint32_t motion, void*);   // the class motion callback: idle / walk / runs / stance
 uint32_t body_parts_for(void* pl);

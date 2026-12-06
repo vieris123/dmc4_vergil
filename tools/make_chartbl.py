@@ -35,7 +35,11 @@ FORCE_EDGE = [0x40B, 0x40D, 0x40E, 0x40F, 0x410, 0x415, 0x416, 0x417, 0x454, 0x4
               0x40C, 0x457,                  # Round Trip, ground / air (roundtrip.cpp)
               0x439, 0x43A, 0x43B, 0x43D,    # Drive's wind-up / charge / release, Over Drive (drive.cpp)
               0x408]                         # Million Stab out of Stinger (forceedge.cpp)
-SE_WINDOWS = [0x114, 0x115, 0x116, 0x117, 0x118, 0x119, 0x126, 0x127] + list(range(0x500, 0x510)) + FORCE_EDGE
+# Beowulf's coded moves (bank 3, pl030_04: every attack block from 0x303; beowulf.cpp)
+BEOWULF = list(range(0x303, 0x363))
+# Judgement Cut End's two motions (bank 1, pl030_10; jce.cpp)
+JCE = [0x121, 0x122]
+SE_WINDOWS = [0x114, 0x115, 0x116, 0x117, 0x118, 0x119, 0x126, 0x127] + list(range(0x500, 0x510)) + FORCE_EDGE + BEOWULF + JCE
 BANK_FILES = {0: "pl030_01", 1: "pl030_10", 2: "pl030_06", 3: "pl030_04", 4: "pl030_03", 5: "pl030_02"}
 # blocks in his LMTs (pl030_01 / 10 / 06 / 04 / 03 / 02): every bank's table is grown to them up front
 BANK_BLOCKS = {0: 178, 1: 48, 2: 74, 3: 99, 4: 98, 5: 74}
@@ -65,16 +69,29 @@ OVERRIDES = {
     # buffer melee / command / jump / taunt / C_ALL with the trick open for frames 0-3, all open from 4 (42 frames).
     0x119: {"runs": [[_bits(norm0="buffer", command="buffer", jump="buffer", taunt="buffer", gun="open", all="buffer"), 4],
                      [_ALL_OPEN, 38], [0, 1]]},
+    # Starfall's dive 0x30C (the user, 2026-12-05: "starfall can't be cancelled by trick"): SE's trick window (C_GUN) is
+    # open on frames 0-24, but every motion's runs end with a shut frame, and the dive starts at frame 20 and holds the
+    # motion's last frame (25) until he lands, so the trick only worked in the dive's first 5 frames. Ours: SE's windows,
+    # then the trick stays open through the dive (jump shut again after 25, as SE).
+    0x30C: {"runs": [[_bits(gun="open"), 14], [_bits(jump="buffer", gun="open"), 7], [_bits(jump="open", gun="open"), 4],
+                     [_bits(gun="open"), 1]]},
+    # Judgement Cut End's wind-up 0x121 (the user, 2026-12-06: "can't cancel jdce wind up with trick though, it's crucial
+    # for a tech"): SE only buffers the trick (C_GUN) on frames 0-24, which never opens, so the press never came out.
+    # Ours: open there; the jump window as SE (open 0-59)
+    0x121: {"runs": [[_bits(jump="open", gun="open"), 25], [_bits(jump="open"), 35], [0, 1]]},
 }
 
 
 # Ours, not SE's (the user, 2026-12-05, after "cancel windows just feel off": SE drops a press made before a window's
-# buffer opens, e.g. A2's melee before frame ~28; "from the hit"): melee (C_NORM0-2) and directional (C_COMMAND) presses
+# buffer opens, e.g. A2's melee before frame ~28; "from the hit"): melee (C_NORM0) and directional (C_COMMAND) presses
 # buffer from the frame the motion's attack hitbox comes out, when the category is shut there and its next window is
 # later. The hit = the first frame LMT event table 1 turns on a slot k whose events_params_01[k] is an attack group of
 # pl030.col (the converted SE data). Motions without one keep SE's windows. The MoveDef moves get the same rule from
 # Albam's se_movedef.py.
-EARLY_CATS = (0, 1, 2, 3)
+# not C_NORM1 / 2: they are the pause branches (Right Body -> pause -> Hyakuretsu opens N1 at 34), and their rows come
+# before the plain ones, so an early buffered press would take the pause branch
+EARLY_CATS = (0, 3)
+EARLY_MAX = 15
 # not the Judgement Cut motions: a melee press during a cut charges the next one (the JDC chain), it isn't a combo press
 NO_EARLY = {0x114, 0x115, 0x116, 0x117, 0x118, 0x119, 0x126, 0x127}
 ALBAM = "E:/DMC mod stuffs/blender_addon/addons/albam"
@@ -126,9 +143,15 @@ def buffer_from_hit(group2, hit):
         t = next((f for f in range(hit + 1, len(values)) if values[f] & mask), None)
         if t is None:
             continue
-        for f in range(hit, t):
+        # at most EARLY_MAX frames before the window opens (the user, 2026-12-05: "the buffer window is too long now";
+        # A2 kept a press from 7 to 39, Rapid Slash's slide from 0 to ~117): SE's own buffer when it's longer
+        o = next((f for f in range(t, len(values)) if values[f] >> (2 * c + 1) & 1), t)
+        start = max(hit, o - EARLY_MAX)
+        if start >= t:
+            continue
+        for f in range(start, t):
             values[f] |= 1 << (2 * c)
-        changed.append("%d %d->%d" % (c, t, hit))
+        changed.append("%d %d->%d" % (c, t, start))
     runs = []
     for v in values:
         if runs and runs[-1][0] == v:
