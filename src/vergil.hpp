@@ -203,6 +203,9 @@ constexpr int kAirStart = 0x500, kAirLand = 0x501, kAirAir = 0x502, kDownG = 0x5
 // his rows' ids (SE's; Trick Down and Trick Side have no row in SE: 87 / 88 are ours) and actions (SE's numbers, his own
 // action table)
 constexpr uint32_t kIdAirTrick = 82, kIdTrickUp = 86, kIdTrickDown = 87, kIdTrickSide = 88;
+// the lock-on + forward Trick Up row's own id (it starts Trick Up, id 86): sharing 86 with the unlocked row broke the
+// unlocked one's buffered press (the user, 2026-12-07: "no unlocked trick up")
+constexpr uint32_t kIdTrickUpLock = 89;
 constexpr int kActAirTrick = 36, kActTrickUp = 39, kActTrickSide = 40, kActDownGround = 41, kActDownAir = 42;
 // Trick Forward (ours, the user 2026-12-05: "a back+forward trick that teleports him a short distance forward"): action
 // 47 (past SE's 35-46), lock-on + back then forward + style; a warp of kFwdRange cm over kFwdFrame frames toward the

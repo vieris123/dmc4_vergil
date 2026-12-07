@@ -65,10 +65,15 @@ bool weapon_dependent(uint32_t n) { return n <= 3 || n == 0x9F || n == 0xA0 || n
 // mIsFootwalkChange); DX9's shared code asks again only on a state change, so the playing one is asked again: the
 // controller's request flag with its own attribute and speed, as requestSetMotion leaves them (mMotionCtrl[0] +0x2894
 // the body, [4] +0x2984 the coat; mIsMotionSetReq +4, mMotionNo +0x14, mInterpolateTime +0x1C)
+// The battle idle (slot 106's 0x200 / 0x300 / 0x400: setActionFootwork asks it instead of 0 while sMediator::isBattle)
+// is asked again as the new weapon's (the user, 2026-12-07: "weapon poses don't switch on weapon change").
+bool stance_motion(uint32_t n) { return n == 0x200 || n == 0x300 || n == 0x400; }
 void replay_weapon_motion(void* pl) {
     for (const uintptr_t ctrl : {uintptr_t{0x2894}, uintptr_t{0x2984}}) {
         if (ctrl == 0x2984 && !at<void*>(pl, 0x20C4)) continue;   // mpCoatMdl
-        if (!weapon_dependent(at<uint32_t>(pl, ctrl + 0x14) & 0xFFFF)) continue;
+        uint32_t& no = at<uint32_t>(pl, ctrl + 0x14);
+        if (stance_motion(no & 0xFFFF)) no = (no & 0xFFFF0000u) | static_cast<uint32_t>(battle_footwork_motion(pl));
+        else if (!weapon_dependent(no & 0xFFFF)) continue;
         at<float>(pl, ctrl + 0x1C) = 10.0f;
         at<uint8_t>(pl, ctrl + 4) = 1;
     }

@@ -1,7 +1,8 @@
 // doppel.cpp: his Doppelganger (V6.2; ours, DMC5 Vergil's: the user 2026-12-06; SE Vergil has none). A clone of his
 // class (dmc4_hook clones: off the main player, invincible) plays his inputs back after a delay set by the d-pad:
 //   up = with him (no delay), right = a short delay, left = a long one, down = it goes;
-//   a press while it's out sets that delay and gives it his held weapon again;
+//   another direction while it's out sets that delay (its weapon stays); the same one again gives it his held weapon
+//   (the user, 2026-12-07: "clone should only change weapon on re-press of the same mode, not every mode change");
 //   a second press of the same direction within kTapWindow brings it back beside him.
 // Like Nero's stand (uPlNeroDevil, made in uPlayerNero::setup and kept in his struct): the clone is made once, on his
 // first tick in a room, and lives as long as he does; putting it away hides it (not drawn, swords hidden, no input, no
@@ -33,6 +34,23 @@ constexpr float kSide = 100.0f;                         // cm beside him (his ri
 constexpr int kActIntro = 34, kFxOn = 0x51, kFxOff = 0x51;
 constexpr uint32_t kNoReplay = 0x80 | 0x100;   // interface: change the sword / the gun (getInterfaceBtnInfo)
 constexpr uint32_t kPadUp = 0x10, kPadRight = 0x20, kPadDown = 0x40, kPadLeft = 0x80;   // raw pad (+0x1378 trg)
+
+// the four modes' presses: his character file's actions (dmc4_hook sdk/Bindings, API 18: bindable on the key-config
+// screens, defaults the d-pad and keys 1-4), else the raw d-pad (an older hook)
+struct Presses { bool near, shrt, away, lng; };
+Presses presses(void* pl) {
+    if (api->version >= 18) {
+        static const char* const kIds[4] = {"doppel_near", "doppel_short", "doppel_away", "doppel_long"};
+        bool on[4] = {};
+        for (int i = 0; i < 4; ++i) {
+            const int k = api->players->action_index(pl, kIds[i]);
+            on[i] = k >= 0 && api->players->action_trg(pl, k);
+        }
+        return {on[0], on[1], on[2], on[3]};
+    }
+    const uint32_t trg = at<uint32_t>(pl, 0x1378);   // cPeripheral mPadBtnTrg
+    return {(trg & kPadUp) != 0, (trg & kPadRight) != 0, (trg & kPadDown) != 0, (trg & kPadLeft) != 0};
+}
 
 // on the clone itself, following it, so the effect's joint-parented records sit on its bones (a placed effect,
 // setEffectStayQuat, drops the joints: everything showed at its feet, the user 2026-12-07); the group by its form
@@ -94,7 +112,7 @@ void doppel_input(void* pl, void*) {
             if (o->dg_count >= d + 2 && o->dg_count - 2 - d >= o->dg_start)
                 p = o->dg_hist[(o->dg_head + kRing - 2 - d) % kRing];
         }
-        // not his weapon changes: it keeps the weapon it was given (a mode press gives it his again)
+        // not his weapon changes: it keeps the weapon it was given (re-pressing its mode gives it his again)
         e.on &= ~kNoReplay;
         p.on &= ~kNoReplay;
         at<uint32_t>(pl, 0x140C) = e.on;
@@ -136,10 +154,10 @@ void doppel_update(void* pl, VergilFields* f) {
         f->dg_grace -= dt;
         f->dg_start = f->dg_count;   // what he does in the grace isn't played later
     }
-    const uint32_t trg = at<uint32_t>(pl, 0x1378);
-    const uint8_t dir = (trg & kPadUp) ? 1 : (trg & kPadRight) ? 2 : (trg & kPadLeft) ? 3 : 0;
+    const Presses in = presses(pl);
+    const uint8_t dir = in.near ? 1 : in.shrt ? 2 : in.lng ? 3 : 0;
     float& gauge = at<float>(pl, 0x1F24);
-    if ((trg & kPadDown) && f->dg_mode) {   // put away, a burst where it stood
+    if (in.away && f->dg_mode) {   // put away, a burst where it stood
         burst(c, kFxOff);
         f->dg_mode = 0;
     } else if (dir && f->dg_mode && dir == f->dg_mode && f->dg_tap_timer > 0.0f) {   // double tap: back beside him
@@ -165,13 +183,13 @@ void doppel_update(void* pl, VergilFields* f) {
             f->dg_tap_timer = kTapWindow;
             start_grace(f);
         }
-    } else if (dir) {   // another delay, his weapon again
+    } else if (dir) {   // the same mode again: his weapon; another: that delay
         if (kDelay[dir] > kDelay[f->dg_mode]) {   // nothing it already played comes again
             const uint32_t played = f->dg_count > kDelay[f->dg_mode] ? f->dg_count - kDelay[f->dg_mode] : 0;
             if (played > f->dg_start) f->dg_start = played;
         }
+        if (dir == f->dg_mode) f->dg_weapon_pending = 1;
         f->dg_mode = dir;
-        f->dg_weapon_pending = 1;
         f->dg_tap_timer = kTapWindow;
     }
     if (f->dg_mode) {

@@ -14,6 +14,16 @@
     <chain path="model\game\pl030\pl030_03_03"/>  <!-- 33-38 -->
     <chain path="model\game\pl030\pl030_03_05"/>  <!-- 40-45 -->
   </coat_chains>
+  <!-- his button set (dmc4_hook sdk/Bindings, its own: dmc4_hook_bindings.ini [vergil]) starts as Dante's without the
+       style switches, as SE's initButtonInfoVergil 0x61E8B0 (the d-pad is his Doppelganger's) -->
+  <buttons unused="8 9 10 11">
+    <!-- his own actions (sdk/Bindings R2; the plugin's doppel.cpp reads them): the Doppelganger's modes, on the d-pad and
+         keys 1-4 (Dante's style switches, which he hasn't) -->
+    <action id="doppel_near" label="Doppelganger - With Him" pad="0x10" key="1"/>
+    <action id="doppel_short" label="Doppelganger - Short Delay" pad="0x20" key="2"/>
+    <action id="doppel_away" label="Doppelganger - Dismiss" pad="0x40" key="3"/>
+    <action id="doppel_long" label="Doppelganger - Long Delay" pad="0x80" key="4"/>
+  </buttons>
   <!-- his Doppelganger (a clone, dmc4_hook sdk/Clones) wears SE's rim-glow afterimage set (uPlayerVergilVision::setupModel_Normal
        0x4E8880; uPlWpVergilYamatoVision / ForceEdgeVision) -->
   <clone body="model\game\pl030\pl030_v" head="model\game\pl030\pl030_v_01" hair="model\game\pl030\pl030_v_02"

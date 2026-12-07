@@ -120,7 +120,8 @@ float __fastcall dt_keep_frames(void*, void*) { return kKeepFrm; }
 // last, 3000 to go in; an empty gauge in DT ends it), then SE Vergil's table: from footwork / the gun pose the DT motion,
 // from anything else the change in place; an air trick (and in DT Trick Up / Judgement Cut End) holds the press until
 // it ends. Not calling the base's: with DT enabled, calling it (even when it said no) stopped Trick Up's reserved press
-// from ever being carried out (2026-12-06; cause not found). Automatic mode's auto DT isn't ported.
+// from ever being carried out (2026-12-06). Likely the same cause as 2026-12-07's: check_atck_sub read the yoyaku char's
+// stack garbage (slots.cpp); not retried. Automatic mode's auto DT isn't ported.
 bool __fastcall check_devil_trigger(void* pl, void*) {
     VergilFields* f = fields_of(pl);
     if (!f || (api->version >= 17 && api->players->clone_owner(pl))) return false;   // a clone mirrors his form

@@ -172,8 +172,12 @@ bool __fastcall move_action_lower(void* pl, void*) {
 
 // 110 checkAtckSub (SE 177): uPlayer's for the attack rows (attr 0-2); his trick rows (attr 4: lock-on held, 6: not)
 // start their actions, as SE's (and Dante's style rows) do
-bool __fastcall check_atck_sub(void* pl, void*, uint32_t* row, uint32_t yoyaku) {
+bool __fastcall check_atck_sub(void* pl, void*, uint32_t* row, uint32_t yoyaku_arg) {
     using Fn = bool(__fastcall*)(void*, void*, uint32_t*, uint32_t);
+    // the flag is a char: checkAtck 0x803B70 sets only the low byte of its stack word (and in footwork, mActLimit 0x400,
+    // not even that), so the rest is stack garbage. Read whole, unlocked Trick Up was always the buffering pass and
+    // never started (the user, 2026-12-07: "no unlocked trick up"; the garbage changed with V6)
+    const uint32_t yoyaku = yoyaku_arg & 0xFF;
     // ours (the chain): in a cut a melee press charges the next cut, so the melee rows (combo A) don't take it. SE's
     // cut ends buffer C_NORM0 from frame 0 and open it on the just frame: the press that should charge reserved combo A,
     // which then replaced the cut exactly when the chain's window came
@@ -244,6 +248,11 @@ bool __fastcall check_atck_sub(void* pl, void*, uint32_t* row, uint32_t yoyaku) 
         set_atck_id(pl, trick::kIdAirTrick);
         api->players->set_action(pl, trick::kActAirTrick);
         return true;
+    case trick::kIdTrickUpLock:
+        // back then forward is Trick Forward (the air trick row, after this one): command 7 also sees the forward half
+        // (the user, 2026-12-07: "back+forward trick tends to get eaten by trick up")
+        if (f->rain_timer > 0.0f) return false;
+        [[fallthrough]];
     case trick::kIdTrickUp:
         if (f->trick_up_count > 0 || at<int>(pl, pf::kAction) == trick::kActAirTrick) return false;
         set_atck_id(pl, trick::kIdTrickUp);
@@ -317,7 +326,7 @@ extern const uint32_t kTrickRows[5][14] = {
     {4, trick::kIdAirTrick, 3, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0x13, 3, 0x6000001, 0, 0, 0, 0},
     {4, trick::kIdTrickSide, 3, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF, 0, 3, 0x6000001, 0, 0, 0, 0},
     {4, trick::kIdTrickDown, 3, 1, 8, 0xFFFFFFFF, 0xFFFFFFFF, 0, 3, 0x6000001, 0, 0, 0, 0},
-    {4, trick::kIdTrickUp, 3, 1, 7, 0xFFFFFFFF, 0xFFFFFFFF, 0, 3, 0x4000005, 0x6000005, 0, 0, 0},
+    {4, trick::kIdTrickUpLock, 3, 1, 7, 0xFFFFFFFF, 0xFFFFFFFF, 0, 3, 0x4000005, 0x6000005, 0, 0, 0},
 };
 
 // 37 hitMessage (his attack hit something; the base slot sets the hit flag): notes the enemy for the Judgement Cut's
