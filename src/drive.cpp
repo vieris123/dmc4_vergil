@@ -1,9 +1,10 @@
 // drive.cpp: Force Edge's Drive and Over Drive (V5.2; SE moveAtck_FE_Drive 0x4DA840 / _OverDrive 0x4DA7A0, the shell
 // uPlVergilShell_Drive create 0x50E990 / setup 0x50F9E0 / update 0x50EC50; the brief in Vibed/Vergil/v5_weapons.md).
-// Over Drive (76): style held + melee (command 81): two fast crossed waves (rolled +-30 degrees, 95 cm a tick, 6 m), 75 cm
-// up, aimed at the lock-on target (else 5 degrees up), each stopping at its first hit (lingering 6 ticks). Drive (75):
+// Over Drive (76): style held + melee (command 81): two fast crossed waves (rolled +-30 degrees, 95 cm a tick, 9 m: SE's
+// 6 m x 1.5, ours), 75 cm up, aimed at the lock-on target (else 5 degrees up), each stopping at its first hit (lingering 6
+// ticks); with lock-on held they go for the held target wherever it is and turn toward it in flight (ours). Drive (75):
 // melee during Over Drive's C_NORM0 window: a wind-up, then a charge while melee is held (level 1 at 60 ticks, 2 at 180,
-// released at 600), then a ground wave (8 cm a tick; 420 / 675 / 1125 cm by level, SE's x 1.5) that follows the floor and goes through
+// released at 600), then a ground wave (8 cm a tick; 840 / 1350 / 2250 cm by level, SE's x 3) that follows the floor and goes through
 // enemies, hitting each again every 10 ticks. Concentration-scaled values at level 2.
 // SE's same-time push into Over Drive (style pressed with melee held as Force Edge's A / B combo starts) is same_time_push.
 // Not ported: the charge effects on the weapon (0x49 / 0x4B), the sounds, the boss distances, the hidden 0x10000000
@@ -18,9 +19,17 @@ constexpr uint32_t kIdDrive = 75, kIdOverDrive = 76;
 constexpr float kTurn = 0.41887903f;
 constexpr float kChargeLv2 = 60.0f, kChargeLv3 = 180.0f, kChargeMax = 600.0f;   // Drive_ChargeLv2 / Lv3 / Max
 constexpr float kDriveSpeed = 8.0f, kOdSpeed = 95.0f;                           // Drive_Speed, OverDrive_Speed1 / 2
-// Drive_Dist[level] is SE's 280 / 450 / 750; ours x1.5 (the user, 2026-12-12: "drive should have more range")
-constexpr float kDriveDist[3] = {420.0f, 675.0f, 1125.0f};
-constexpr float kOdDist = 600.0f;                                               // OverDrive_Dist
+// Drive_Dist[level] is SE's 280 / 450 / 750; ours x3 (the user, 2026-12-12: "could keep the extended overdrive range": what
+// they call Over Drive is this charged ground wave)
+constexpr float kDriveDist[3] = {840.0f, 1350.0f, 2250.0f};
+// OverDrive_Dist is SE's 600; ours x1.5 (the user, 2026-12-12: "drive should have more range", meaning these fast waves:
+// the charged ground wave keeps SE's distances)
+constexpr float kOdDist = 900.0f;
+// ours: with lock-on held the fast waves follow the held target (the user, 2026-12-12: "aims at the enemy instead of firing
+// at a fixed angle if locked on", "doesn't track"): each turns toward the target's lock-on point by up to this much a
+// tick (95 cm a tick: about 9 ticks of flight), and goes on straight once within kTrackReach of it
+constexpr float kTrackTurn = 0.13962634f;   // 8 degrees a tick
+constexpr float kTrackReach = 100.0f;
 constexpr float kDriveCol = 10.0f, kOdCol = 6.0f;   // Drive_ColFrame, OverDrive_ColFrame[Concentration 2]
 constexpr float kOdRest = 6.0f;                      // OverDrive_RestFrame
 constexpr float kHeight = 75.0f;                     // the waves' height over the floor (height_0)
@@ -46,6 +55,9 @@ struct DriveFields {
     uint8_t ending;     // lingering after its end
     uint8_t hit;
     uint8_t pad[3];
+    float roll;            // the wave's roll about its direction (+-30 degrees), kept when it turns
+    void* target;          // the enemy it follows (null = straight on)
+    float target_offset[3];   // the lock-on point's height over the enemy's position, at the throw
 };
 
 float len3(const float* v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
@@ -112,6 +124,39 @@ void rearm(dmc4_shell s, DriveFields* x, float dt) {
     api->shells->set_collision(s, group, atk, x->col_frame, 1);
 }
 
+// A fast wave turns toward its target's lock-on point, kTrackTurn at most a tick (level only once it follows the floor)
+void track(dmc4_shell shell, DriveFields* fields, const float* wave_pos) {
+    if (!alive_enemy(fields->target)) { fields->target = nullptr; return; }
+    const float* enemy_pos = reinterpret_cast<const float*>(static_cast<char*>(fields->target) + 0x30);
+    float wanted[3];
+    for (int axis = 0; axis < 3; ++axis) wanted[axis] = enemy_pos[axis] + fields->target_offset[axis] - wave_pos[axis];
+    if (fields->grounded) wanted[1] = 0.0f;
+    const float distance = len3(wanted);
+    if (distance < kTrackReach) { fields->target = nullptr; return; }
+    for (float& component : wanted) component /= distance;
+    float heading[3] = {fields->vel[0], fields->vel[1], fields->vel[2]};
+    if (fields->grounded) {
+        heading[1] = 0.0f;
+        const float heading_length = len3(heading);
+        if (heading_length < 1e-4f) return;
+        for (float& component : heading) component /= heading_length;
+    }
+    float cosine = heading[0] * wanted[0] + heading[1] * wanted[1] + heading[2] * wanted[2];
+    cosine = cosine > 1.0f ? 1.0f : cosine < -1.0f ? -1.0f : cosine;
+    const float angle = std::acos(cosine);
+    if (angle < 1e-4f) return;
+    if (angle <= kTrackTurn) {
+        for (int axis = 0; axis < 3; ++axis) fields->vel[axis] = wanted[axis];
+    } else {   // slerp from the heading toward the wanted direction by kTrackTurn
+        const float sine = std::sin(angle);
+        const float keep = std::sin(angle - kTrackTurn) / sine, take = std::sin(kTrackTurn) / sine;
+        for (int axis = 0; axis < 3; ++axis) fields->vel[axis] = heading[axis] * keep + wanted[axis] * take;
+        const float new_length = len3(fields->vel);
+        for (float& component : fields->vel) component /= new_length;
+    }
+    orient(shell, fields->vel, fields->roll);
+}
+
 void drive_update(dmc4_shell s, void* fields, float dt) {
     auto* x = static_cast<DriveFields*>(fields);
     if (x->ending) {
@@ -125,6 +170,7 @@ void drive_update(dmc4_shell s, void* fields, float dt) {
     if (x->timer > x->max_time) { finish(s, x); return; }
     float p[3];
     if (!api->shells->get_pos(s, p)) return;
+    if (x->target) track(s, x, p);
     const float step = x->speed * dt;
     float n[3] = {p[0] + x->vel[0] * step, p[1] + x->vel[1] * step, p[2] + x->vel[2] * step};
     const float lift = x->index ? -kHeight : 0.0f;   // the floor under the wave
@@ -154,7 +200,9 @@ void drive_update(dmc4_shell s, void* fields, float dt) {
                 n[0] = nb[0]; n[1] = nb[1] - lift; n[2] = nb[2];
             }
         }
-    } else {             // Over Drive's waves land on what they reach
+    } else if (x->vel[1] <= 0.0f) {   // Over Drive's waves land on what they reach, going level or down: the cast runs
+        // kHeight under the wave, from the floor itself at the throw, so a wave thrown up at a launched enemy "landed" on its
+        // first tick and slid along the floor under it (the user, 2026-12-12: launch, Trick Down, Drive: "still not tracking")
         const float a[3] = {p[0], p[1] + lift, p[2]}, b[3] = {n[0], n[1] + lift, n[2]};
         float hit[3];
         if (api->players->line_cast(a, b, 0x7F00, hit)) {
@@ -178,14 +226,14 @@ void spawn_wave(void* pl, int lv, int index) {
     const float yaw = at<float>(pl, pf::kRotNow);
     const float fx = std::sin(yaw), fz = std::cos(yaw);
     float tp[3];
-    void* t = api->players->lockon_target(pl, tp);
-    bool aim = false;
-    // ours: Drive's ground wave goes for the lock-on target wherever it is (the user, 2026-12-12: it "aims at the
-    // enemy instead of firing at a fixed angle if locked on"); SE's 5-degree cone stays for Over Drive's waves
+    // ours: with lock-on held, the fast waves (1, 2) go for the held target wherever it is, read without picking one (API
+    // 19), each aimed at it when thrown and following it (track); the ground wave (0) keeps SE's cone
     const bool locked = (at<uint32_t>(pl, pf::kBtnOn) & 0x10) != 0;
-    if (index == 0 && locked && t && alive_enemy(t)) {
-        const float dx = tp[0] - p[0], dz = tp[2] - p[2];
-        aim = dx * dx + dz * dz > 1.0f;
+    const bool follow = index != 0 && locked && api->version >= 19;
+    void* t = follow ? api->players->lockon_current(pl, tp) : api->players->lockon_target(pl, tp);
+    bool aim = false;
+    if (follow && t && alive_enemy(t)) {
+        aim = true;
     } else if (t && alive_enemy(t) && tp[1] >= p[1]) {
         const float dx = tp[0] - p[0], dz = tp[2] - p[2], h = std::sqrt(dx * dx + dz * dz);
         if (h > 1.0f) {
@@ -195,7 +243,7 @@ void spawn_wave(void* pl, int lv, int index) {
         }
     }
     float v[3];
-    if (index == 2) {
+    if (index == 2 && !(follow && aim)) {
         for (int k = 0; k < 3; ++k) v[k] = g_od_dir[k];
     } else if (index == 0) {
         if (aim) { v[0] = tp[0] - p[0]; v[1] = 0.0f; v[2] = tp[2] - p[2]; }
@@ -204,7 +252,8 @@ void spawn_wave(void* pl, int lv, int index) {
         if (aim) { for (int k = 0; k < 3; ++k) v[k] = tp[k] - start[k]; }
         else { const float c5 = 0.9961947f, s5 = 0.0871557f; v[0] = fx * c5; v[1] = s5; v[2] = fz * c5; }
     }
-    const float vl = len3(v);
+    float vl = len3(v);
+    if (vl < 1e-4f) { v[0] = fx; v[1] = 0.0f; v[2] = fz; vl = 1.0f; }   // the target right at the start
     for (float& c : v) c /= vl;
     if (index == 1) for (int k = 0; k < 3; ++k) g_od_dir[k] = v[k];
     const dmc4_shell s = api->shells->spawn(g_drive_cls, pl, start, std::atan2(v[0], v[2]));
@@ -217,7 +266,17 @@ void spawn_wave(void* pl, int lv, int index) {
     x->speed = index == 0 ? kDriveSpeed : kOdSpeed;
     x->max_time = (index == 0 ? kDriveDist[lv] : kOdDist) / x->speed;
     x->col_frame = index == 0 ? kDriveCol : kOdCol;
-    orient(s, v, index == 1 ? 0.5235988f : index == 2 ? -0.5235988f : 0.0f);
+    x->roll = index == 1 ? 0.5235988f : index == 2 ? -0.5235988f : 0.0f;
+    orient(s, v, x->roll);
+    x->target = follow && aim ? t : nullptr;
+    if (x->target) {
+        const float* enemy_pos = reinterpret_cast<const float*>(static_cast<char*>(t) + 0x30);
+        // the lock-on point's height over the enemy only: the point can lag the enemy (a frame after a warp it held the old
+        // place, and a wave kept steering for that spot, 3 m off)
+        x->target_offset[0] = 0.0f;
+        x->target_offset[1] = tp[1] - enemy_pos[1];
+        x->target_offset[2] = 0.0f;
+    }
     x->col_timer = x->col_frame;   // its first group now
     rearm(s, x, 0.0f);
     shell_fx(s, index == 0 ? kFxDrive : kFxOd, true);
