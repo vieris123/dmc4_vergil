@@ -220,12 +220,18 @@ void form_inputs(void* pl, VergilFields* f) {
     else if (lock_held(pl) && lv == 1 && reached(fm::kAsPush)) f->cmd = fm::kAssault;
     else if (lv == 0 && reached(fm::kCirPush)) f->cmd = fm::kCircle;
     else if (lock_held(pl) && lv != 0 && reached(fm::kCirPushAny)) f->cmd = fm::kCircle;
-    // Rain: back, then forward within 15 frames, then the gun within 15
+    // Rain: back, then forward within 15 frames of letting back go, then the gun
     if (f->back_timer > 0.0f) f->back_timer -= dt;
     if (f->rain_timer > 0.0f) f->rain_timer -= dt;
     if (lock_held(pl) && lv == 2) f->back_timer = fm::kRainCmd;
     else if (lock_held(pl) && lv == 1 && f->back_timer > 0.0f) { f->rain_timer = fm::kRainCmd; f->back_timer = 0.0f; }
-    if (f->rain_timer > 0.0f && (at<uint32_t>(pl, pf::kBtnTrg) & 0x2)) { f->cmd = fm::kRain; f->rain_timer = 0.0f; }
+    // ... with the stick still forward and at most kTrickFwdWindow frames after it got there, as Trick Forward (the
+    // user, 2026-12-13: Heavy Rain's input had "the same sticky grace period" as Trick Forward's)
+    if (f->rain_timer > fm::kRainCmd - kTrickFwdWindow && lock_held(pl) && lv == 1 &&
+        (at<uint32_t>(pl, pf::kBtnTrg) & 0x2)) {
+        f->cmd = fm::kRain;
+        f->rain_timer = 0.0f;
+    }
     // Circle's delete (updateDeleteCircle 0x4F71B0): with a circle out, the gun released, then held 80 frames
     dmc4_shell cir[16];
     const int nc = forms(pl, fm::kCircle, cir, 16);
