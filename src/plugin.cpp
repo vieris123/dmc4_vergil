@@ -124,6 +124,7 @@ DMC4_PLUGIN_EXPORT int dmc4_plugin_init(const dmc4_api* a, dmc4_plugin* s, dmc4_
     register_drive();
     register_beowulf();
     register_jce();
+    register_hud();
     if (api->version >= 17) api->players->add_input_tick(self, doppel_input, nullptr);   // the Doppelganger (doppel.cpp)
     dmc4_shell_class form = {};
     form.size = sizeof form;

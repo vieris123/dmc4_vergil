@@ -563,6 +563,8 @@ constexpr int kJceFxId = 13;   // its effects on him: erased on an action change
 // display ends, and holding melee for JCE starts a charge: the halo died 25-40 frames in instead of looping to free0)
 constexpr int kJceHaloId = 17;
 void register_jce();
+// hud.cpp: his SE HUD on Dante's cockpit (dmc4_hook API 20 api->hud; Vibed/Vergil/hud.md)
+void register_hud();
 void jce_tick(void* pl, uint32_t id);
 void jce_show(void* pl, VergilFields* f);
 namespace bw {

@@ -28,6 +28,16 @@
        0x4E8880; uPlWpVergilYamatoVision / ForceEdgeVision) -->
   <clone body="model\game\pl030\pl030_v" head="model\game\pl030\pl030_v_01" hair="model\game\pl030\pl030_v_02"
          coat="model\game\pl030\pl030_v_03" weapon="model\game\wp042\wp042_v" sheath="model\game\wp042\wp042_v_01"/>
+  <!-- his HUD (dmc4_hook sdk/Cockpits; the plugin's hud.cpp drives it): SE's uHUD_GUI_Vergil layout converted to DX9
+       (Vibed/Vergil/hud.md, hud_files.md) on Dante's cockpit, Dante's own pieces off but the rank meter and red orbs.
+       Units: 1 = HP, DT, gold orbs and the weapon carousel; 2-5 = the emblem's flipbooks (the Doppelganger) -->
+  <cockpit hide="hp dt style pandora guard weapons goldorb">
+    <unit layout="id\cockpit\vergil\cockpit_v" anm="id\cockpit\vergil\cockpit_v" texture="id\cockpit\vergil\cockpit_v_NOMIP"/>
+    <unit layout="id\cockpit\vergil\emblem_v" anm="id\cockpit\vergil\emblem_v" texture="id\cockpit\vergil\emblem_v_NOMIP"/>
+    <unit layout="id\cockpit\vergil\emblem_v2" anm="id\cockpit\vergil\emblem_v2" texture="id\cockpit\vergil\emblem_v2_NOMIP"/>
+    <unit layout="id\cockpit\vergil\emblem_v3" anm="id\cockpit\vergil\emblem_v3" texture="id\cockpit\vergil\emblem_v3_NOMIP"/>
+    <unit layout="id\cockpit\vergil\emblem_v4" anm="id\cockpit\vergil\emblem_v4" texture="id\cockpit\vergil\emblem_v4_NOMIP"/>
+  </cockpit>
   <!-- his Devil Trigger forms (SE setupModel_Normal 0x4F3980 / setupMajinModel 0x4F4FC0; dmc4_hook set_form): 1 = with the
        Yamato or Force Edge (pl032; the coat keeps the human coat's chains, as SE), 2 = with Beowulf (pl033, its own coat
        chains, its coat on body joint 2 only). Their heads show 4 parts a face; the hair hides. -->
