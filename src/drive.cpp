@@ -3,7 +3,7 @@
 // Over Drive (76): style held + melee (command 81): two fast crossed waves (rolled +-30 degrees, 95 cm a tick, 6 m), 75 cm
 // up, aimed at the lock-on target (else 5 degrees up), each stopping at its first hit (lingering 6 ticks). Drive (75):
 // melee during Over Drive's C_NORM0 window: a wind-up, then a charge while melee is held (level 1 at 60 ticks, 2 at 180,
-// released at 600), then a ground wave (8 cm a tick; 280 / 450 / 750 cm by level) that follows the floor and goes through
+// released at 600), then a ground wave (8 cm a tick; 420 / 675 / 1125 cm by level, SE's x 1.5) that follows the floor and goes through
 // enemies, hitting each again every 10 ticks. Concentration-scaled values at level 2.
 // SE's same-time push into Over Drive (style pressed with melee held as Force Edge's A / B combo starts) is same_time_push.
 // Not ported: the charge effects on the weapon (0x49 / 0x4B), the sounds, the boss distances, the hidden 0x10000000
@@ -18,7 +18,8 @@ constexpr uint32_t kIdDrive = 75, kIdOverDrive = 76;
 constexpr float kTurn = 0.41887903f;
 constexpr float kChargeLv2 = 60.0f, kChargeLv3 = 180.0f, kChargeMax = 600.0f;   // Drive_ChargeLv2 / Lv3 / Max
 constexpr float kDriveSpeed = 8.0f, kOdSpeed = 95.0f;                           // Drive_Speed, OverDrive_Speed1 / 2
-constexpr float kDriveDist[3] = {280.0f, 450.0f, 750.0f};                       // Drive_Dist[level]
+// Drive_Dist[level] is SE's 280 / 450 / 750; ours x1.5 (the user, 2026-12-12: "drive should have more range")
+constexpr float kDriveDist[3] = {420.0f, 675.0f, 1125.0f};
 constexpr float kOdDist = 600.0f;                                               // OverDrive_Dist
 constexpr float kDriveCol = 10.0f, kOdCol = 6.0f;   // Drive_ColFrame, OverDrive_ColFrame[Concentration 2]
 constexpr float kOdRest = 6.0f;                      // OverDrive_RestFrame
@@ -179,7 +180,13 @@ void spawn_wave(void* pl, int lv, int index) {
     float tp[3];
     void* t = api->players->lockon_target(pl, tp);
     bool aim = false;
-    if (t && alive_enemy(t) && tp[1] >= p[1]) {
+    // ours: Drive's ground wave goes for the lock-on target wherever it is (the user, 2026-12-12: it "aims at the
+    // enemy instead of firing at a fixed angle if locked on"); SE's 5-degree cone stays for Over Drive's waves
+    const bool locked = (at<uint32_t>(pl, pf::kBtnOn) & 0x10) != 0;
+    if (index == 0 && locked && t && alive_enemy(t)) {
+        const float dx = tp[0] - p[0], dz = tp[2] - p[2];
+        aim = dx * dx + dz * dz > 1.0f;
+    } else if (t && alive_enemy(t) && tp[1] >= p[1]) {
         const float dx = tp[0] - p[0], dz = tp[2] - p[2], h = std::sqrt(dx * dx + dz * dz);
         if (h > 1.0f) {
             const float cos_yaw = (dx * fx + dz * fz) / h;
