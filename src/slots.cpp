@@ -247,8 +247,8 @@ bool __fastcall check_atck_sub(void* pl, void*, uint32_t* row, uint32_t yoyaku_a
         return true;
     }
     case trick::kIdAirTrick:
-        if (f->rain_timer > 0.0f) {   // ours: back then forward (form_inputs' Heavy Rain command) = Trick Forward
-            f->rain_timer = 0.0f;     // the command is used up (no Heavy Rain from a gun press after it)
+        if (trick_forward_ready(pl, f)) {   // ours: back then forward (swords.cpp) = Trick Forward
+            trick_forward_used(f);
             f->trick_fwd_air = !api->players->is_land(pl);
             set_atck_id(pl, 0);
             api->players->set_action(pl, trick::kActTrickForward);
@@ -262,7 +262,7 @@ bool __fastcall check_atck_sub(void* pl, void*, uint32_t* row, uint32_t yoyaku_a
     case trick::kIdTrickUpLock:
         // back then forward is Trick Forward (the air trick row, after this one): command 7 also sees the forward half
         // (the user, 2026-12-07: "back+forward trick tends to get eaten by trick up")
-        if (f->rain_timer > 0.0f) return false;
+        if (trick_forward_ready(pl, f)) return false;
         [[fallthrough]];
     case trick::kIdTrickUp:
         if (f->trick_up_count > 0 || at<int>(pl, pf::kAction) == trick::kActAirTrick) return false;

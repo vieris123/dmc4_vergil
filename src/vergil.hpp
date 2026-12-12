@@ -483,6 +483,9 @@ bool target_center(void* u, float c[3]);
 int lever(void* pl);
 bool form_allowed(void* pl, VergilFields* f, uint8_t kind);
 void form_inputs(void* pl, VergilFields* f);
+// our Trick Forward's input (swords.cpp): back, then forward, then style while still forward and soon after
+bool trick_forward_ready(void* player, const VergilFields* fields);
+void trick_forward_used(VergilFields* fields);
 dmc4_shell form_spawn(void* pl, uint8_t kind, int index, int count, const float pos[3]);
 void form_create(void* pl, uint8_t kind);
 void circle_place(dmc4_shell s, FormFields* w);

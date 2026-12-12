@@ -148,6 +148,21 @@ bool form_allowed(void* pl, VergilFields* f, uint8_t kind) {
     return false;
 }
 
+// Trick Forward (ours; slots.cpp): back, then forward within kRainCmd (15) frames of letting back go, then style with the
+// stick still forward, at most kTrickFwdWindow frames after it got there (the user, 2026-12-12: the 15-frame grace was
+// "a bit too sticky", whatever the stick did after). Checked in the row itself: forward reached on the press's own tick
+// counts (form_inputs runs in the tick's update, and lock-on + forward Trick Up took that press)
+constexpr float kTrickFwdWindow = 8.0f;
+bool trick_forward_ready(void* player, const VergilFields* fields) {
+    if (!lock_held(player) || lever(player) != 1) return false;
+    if (fields->back_timer > 0.0f) return true;   // forward this very tick: form_inputs hasn't seen it yet
+    return fields->rain_timer > fm::kRainCmd - kTrickFwdWindow;
+}
+void trick_forward_used(VergilFields* fields) {
+    fields->rain_timer = 0.0f;   // the command is used up (no Heavy Rain from a gun press after it)
+    fields->back_timer = 0.0f;
+}
+
 // the commands, each tick (SE's command checks: an ON60 command fires on the tick the hold reaches its frame)
 void form_inputs(void* pl, VergilFields* f) {
     const float dt = delta(pl);
