@@ -125,6 +125,11 @@ void __fastcall move_player_before(void* pl, void*) {
         bw_uv_update(pl, f);
         motion_effects_update(pl, f);
         round_trip_update(pl, f);
+        // a melee hold during Over Drive / Drive (75 / 76) blocks Round Trip until melee is let go (check_atck_sub)
+        // cleared after the release tick: command 30 fires on the release itself (mBtnRel +0x1414)
+        if (!(at<uint32_t>(pl, pf::kBtnOn) & 1) && !(at<uint32_t>(pl, 0x1414) & 1)) f->rt_drive_hold = 0;
+        else if (at<int>(pl, pf::kAction) == 12 && (at<uint32_t>(pl, pf::kAtckId) == 75 || at<uint32_t>(pl, pf::kAtckId) == 76))
+            f->rt_drive_hold = 1;
         same_time_push(pl, f);
         fe_charge_fx_update(pl, f);
         trick_lag_update(pl, f);
@@ -172,6 +177,7 @@ bool __fastcall move_action_lower(void* pl, void*) {
 
 // 110 checkAtckSub (SE 177): uPlayer's for the attack rows (attr 0-2); his trick rows (attr 4: lock-on held, 6: not)
 // start their actions, as SE's (and Dante's style rows) do
+constexpr uint32_t kIdRoundTripRow = 63, kIdRoundTripAirRow = 64;   // roundtrip.cpp's rows
 bool __fastcall check_atck_sub(void* pl, void*, uint32_t* row, uint32_t yoyaku_arg) {
     using Fn = bool(__fastcall*)(void*, void*, uint32_t*, uint32_t);
     // the flag is a char: checkAtck 0x803B70 sets only the low byte of its stack word (and in footwork, mActLimit 0x400,
@@ -182,6 +188,11 @@ bool __fastcall check_atck_sub(void* pl, void*, uint32_t* row, uint32_t yoyaku_a
     // cut ends buffer C_NORM0 from frame 0 and open it on the just frame: the press that should charge reserved combo A,
     // which then replaced the cut exactly when the chain's window came
     if (row[0] == 0 && at<int>(pl, pf::kAction) == 12 && is_cut_id(at<uint32_t>(pl, pf::kAtckId)) && chain_possible(pl)) return false;
+    // ours: a melee hold that ran through Over Drive / Drive is Drive's charge, not Round Trip's (command 30 = melee held
+    // 105 ticks and let go: a level 1+ Drive's release, or an early press held through Over Drive, threw the sword; the
+    // user, 2026-12-12: "round trip now supersedes drive follow up")
+    if ((row[1] == kIdRoundTripRow || row[1] == kIdRoundTripAirRow) && fields_of(pl) && fields_of(pl)->rt_drive_hold)
+        return false;
     if (reinterpret_cast<Fn>(api->players->player_slot(110))(pl, nullptr, row, yoyaku)) return true;
     const uint32_t attr = row[0];
     if (attr == 9) {   // SE rows 'N'-'Q': a formation's command (form_inputs) and its etc check reserve it

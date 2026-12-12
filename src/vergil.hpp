@@ -152,7 +152,8 @@ struct VergilFields {
     uint32_t dg_count;           // entries recorded
     uint32_t dg_start;           // the first entry it may play: none from before a grace ended, none it already played
     DgInput dg_hist[64];
-    uint8_t dg_pad2[4];
+    uint8_t rt_drive_hold;       // melee has been held since Over Drive / Drive: no Round Trip from this hold (slots.cpp)
+    uint8_t dg_pad2[3];
 };
 static_assert(sizeof(VergilFields) % 16 == 0, "keep the size a multiple of 16");
 
