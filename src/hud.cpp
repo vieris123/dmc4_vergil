@@ -9,7 +9,8 @@
 // burst on a summon or mode change). The Concentration bar isn't converted (hidden until its replacement).
 // The HUD shows and fades with the cockpit (120 frames after a change, then 15: SE's flows have the same numbers); the
 // weapon carousel has its own (shown after a weapon change), as SE's separate weapon HUD.
-// Not yet: the HP damage shake, the gold-orb count (none shown), the weapon-change sound (SE's common 63).
+// On damage the three HP instances shake (SE initShake / moveShake); a weapon change plays sound 63 (SE's common 63; the
+// same bank and id Dante's cockpit used); gold orbs show in the modes that have them (API 21 hud->gold_orbs).
 #include "vergil.hpp"
 
 #include <cmath>
@@ -81,6 +82,9 @@ constexpr int kEmblemIdle = 0, kEmblemBurst = 5;     // kEmblemStates: idle lv0 
 constexpr float kShowFrames = 120.0f, kFadeFrames = 15.0f;
 constexpr float kHealFlashRise = 1000.0f;            // a rise of at least this starts the heal flash (SE)
 constexpr float kSeToHud = 2.0f / 3.0f;              // SE's 1080p GUI units -> the 720p HUD
+// SE moveShake: y = file y + offset, -a, +a, 0 a cycle; a = 9, then 3 less a cycle (at least 5); 5 cycles (SE units)
+constexpr int kShakeCycles = 5, kShakeStart = 9, kShakeStep = 3, kShakeMin = 5;
+constexpr int kWeaponChangeSound = 63;
 
 struct Values {
     float disp, spr;
@@ -93,6 +97,7 @@ struct HudState {
     void* player = nullptr;
     float green_shown = -1.0f, red_shown = -1.0f, last_hp = -1.0f;
     int heal_flash_ticks = 0;
+    int shake_tick = -1;   // the HP shake's tick, -1 = still
     float lightning_frame = 0.0f;
     int weapon_index = -1, weapon_clip = -1;
     float weapon_frame = 0.0f, weapon_timer = 0.0f;
@@ -180,13 +185,13 @@ void set_color(dmc4_hud_sprite* sprite, const float color[4], float fade) {
     }
 }
 
-void write(void* hud, int unit, const Values& values, int index, float fade) {
+void write(void* hud, int unit, const Values& values, int index, float fade, float y_offset = 0.0f) {
     dmc4_hud_sprite* sprite = api->hud->sprite(hud, unit, index);
     if (!sprite) return;
     sprite->shown = values.disp >= 0.5f && fade > 0.0f ? 1 : 0;
     sprite->frame = (uint16_t)std::lround(values.spr);
     sprite->x = (int32_t)std::lround(values.pos[0] * 16.0f);   // attrFlag 0x14: positions in 1/16 px
-    sprite->y = (int32_t)std::lround(values.pos[1] * 16.0f);
+    sprite->y = (int32_t)std::lround((values.pos[1] + y_offset) * 16.0f);
     sprite->rot = (uint16_t)(std::lround(values.rot) & 0xFFF);
     sprite->scale_w = (int32_t)std::lround(values.scale[0]);
     sprite->scale_h = (int32_t)std::lround(values.scale[1]);
@@ -197,12 +202,26 @@ void write(void* hud, int unit, const Values& values, int index, float fade) {
     set_color(sprite, values.color, fade);
 }
 
-void apply_clip(void* hud, int clip_index, float frame, float fade) {
+void apply_clip(void* hud, int clip_index, float frame, float fade, float y_offset = 0.0f) {
     const Clip& clip = kClips[clip_index];
     for (int sprite_index = 0; sprite_index < clip.sprite_count; ++sprite_index) {
         const ClipSprite& clip_sprite = clip.sprites[sprite_index];
-        write(hud, kUnitMain, sample(clip_sprite, frame), clip_sprite.sprite, fade);
+        write(hud, kUnitMain, sample(clip_sprite, frame), clip_sprite.sprite, fade, y_offset);
     }
+}
+
+// the HP shake's offset this tick (720p px), and the next tick
+float shake_offset(HudState& hud_state) {
+    if (hud_state.shake_tick < 0) return 0.0f;
+    const int cycle = hud_state.shake_tick / 3, phase = hud_state.shake_tick % 3;
+    if (cycle >= kShakeCycles) {
+        hud_state.shake_tick = -1;
+        return 0.0f;
+    }
+    int amplitude = kShakeStart - kShakeStep * cycle;
+    if (amplitude < kShakeMin) amplitude = kShakeMin;
+    ++hud_state.shake_tick;
+    return (phase == 0 ? -amplitude : phase == 1 ? amplitude : 0) * kSeToHud;
 }
 
 const ClipSprite* clip_sprite_of(int clip_index, int sprite) {
@@ -221,9 +240,11 @@ void hide(void* hud, int unit, int sprite) {
 // tick), the red trail falls 50 a tick (and shows the full max while HP is in danger, <= 2000); each bar's visible
 // part is cut from its frame in the loaded .anm (texels from SE's mask keys) plus the slanted wedge at its start
 void update_hp(void* hud, HudState& hud_state, float hp, float max_hp, float fade) {
-    apply_clip(hud, kClipHpFrames, max_hp / kHpPerFrame - 1.0f, fade);
     if (hud_state.green_shown < 0.0f) hud_state.green_shown = hud_state.red_shown = hud_state.last_hp = hp;
     if (hp - hud_state.last_hp >= kHealFlashRise) hud_state.heal_flash_ticks = kHealFlashTicks + 1;
+    if (hp < hud_state.last_hp) hud_state.shake_tick = 0;   // damage (SE initShake)
+    const float shake = shake_offset(hud_state);
+    apply_clip(hud, kClipHpFrames, max_hp / kHpPerFrame - 1.0f, fade, shake);
     hud_state.last_hp = hp;
     hud_state.green_shown = hp > hud_state.green_shown ? hp : std::fmax(hp, hud_state.green_shown - kGreenFallPerTick);
     hud_state.red_shown = hud_state.green_shown > hud_state.red_shown
@@ -261,6 +282,8 @@ void update_hp(void* hud, HudState& hud_state, float hp, float max_hp, float fad
         if (fill.green && flashing) std::memcpy(color, flash_color, sizeof(color));
         fill_sprite->shown = 1;
         set_color(fill_sprite, color, fade);
+        fill_sprite->y = fill_sprite->y_org + (int32_t)std::lround(shake * 16.0f);
+        wedge_sprite->y = wedge_sprite->y_org + (int32_t)std::lround(shake * 16.0f);
         wedge_sprite->shown = texels >= fill.wedge_min_texels ? 1 : 0;
         set_color(wedge_sprite, color, fade);
     }
@@ -301,6 +324,7 @@ void update_weapon(void* hud, HudState& hud_state, void* player) {
             hud_state.weapon_clip = kWeaponNextOf[hud_state.weapon_index] == weapon_index ? kClipWeaponSelect[weapon_index]
                                                                                             : kClipWeaponSelectRight[weapon_index];
             hud_state.weapon_timer = kShowFrames + kFadeFrames;
+            api->game->player_se(player, kWeaponChangeSound);   // SE uHUD_GUI_VergilSub: common 63 on a change
         }
         hud_state.weapon_index = weapon_index;
         hud_state.weapon_frame = 0.0f;
@@ -377,7 +401,8 @@ void hud_tick(void* player, void* hud, int shown, int alpha, void*) {
     const float dt = api->players->dt_gauge(player, &max_dt);
     update_hp(hud, hud_state, hp, max_hp, fade);
     update_dt(hud, hud_state, dt, max_dt, in_dt, fade);
-    apply_clip(hud, kClipGold[0], 0.0f, fade);   // not yet: the game mode's gold-orb count
+    const int gold_orbs = api->version >= 21 ? api->hud->gold_orbs() : -1;
+    apply_clip(hud, kClipGold[gold_orbs > 0 ? gold_orbs : 0], 0.0f, fade);   // GOLD_ORB_000 = none
     update_weapon(hud, hud_state, player);
     update_emblem(hud, hud_state, fields, fade);
 }
