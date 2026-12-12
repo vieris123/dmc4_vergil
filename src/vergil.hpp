@@ -324,10 +324,16 @@ constexpr uint32_t kIdCombo = 7, kIdImpact = 0x88;
 constexpr int kMotCombo = 0x105, kMotImpact = 0x108;
 constexpr float kImpactFrame = 17.0f, kTagFrame = 25.0f, kImpactLife = 10.0f;
 constexpr int kMax = 5, kTagCol = 16, kTagAtk = 32, kImpactCol = 3, kImpactAtk = 6;
+// the human-form Rapid Slash marks' impact (ours, the user 2026-12-13: "no embedded blade + launch in human mode, just
+// attacks"): pl030Shl entry 17 (SE's unused "nouse"), made a normal hit by tools/patch_atk.py: 50 damage, interrupt
+// level 3 (entry 49's), no blown level, damage type 0
+constexpr int kHumanImpactAtk = 17;
 // Rapid Slash (SE moveAtck_Yamato_SprintIAI 0x4DBE80; our MoveDef ids 28 / 0x82 / 0x83, DT 29 / 0x84 / 0x85)
 constexpr uint32_t kIdRapid = 28, kIdRapidDash = 0x82, kIdRapidEnd = 0x83, kIdRapidDt = 29, kIdRapidDtDash = 0x84,
                    kIdRapidDtEnd = 0x85;
 constexpr int kMotRapidEnd = 0x11E, kMotRapidDtEnd = 0x12A;
+// ours: the human end motion marks its hits up to this frame, as the DT end does (0x12A free0 10, frames 6-22)
+constexpr float kRapidEndMarkUntil = 22.0f;
 constexpr float kAppearMin = 2.0f, kAppearMax = 5.0f;   // mYamato params +500 / +502; x5 for the Rapid Slash marks
 }
 

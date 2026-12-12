@@ -1,4 +1,4 @@
-// combob.cpp: Combo B's marks (V4.6) and the Devil Trigger Rapid Slash's (SE uPlVergilShell_ComboB, mIsIAI).
+// combob.cpp: Combo B's marks (V4.6) and Rapid Slash's (SE uPlVergilShell_ComboB, mIsIAI; SE: DT only).
 #include "vergil.hpp"
 
 int g_mark_cls = -1;
@@ -60,7 +60,8 @@ static void mark_go(dmc4_shell s, MarkFields* m) {
     m->pending = 0;
     m->life = cb::kImpactLife;
     shell_fx(s, 0x21, false);
-    api->shells->set_collision(s, cb::kImpactCol, cb::kImpactAtk, cb::kImpactLife, 1);
+    mark_sound_where(s, m, kSoundMarkImpact);
+    api->shells->set_collision(s, cb::kImpactCol, m->human ? cb::kHumanImpactAtk : cb::kImpactAtk, cb::kImpactLife, 1);
 }
 
 void mark_update(dmc4_shell s, void* fp, float dt) {
@@ -83,13 +84,16 @@ void mark_update(dmc4_shell s, void* fp, float dt) {
     void* pl = m->player;
     const uint32_t id = at<uint32_t>(pl, pf::kAtckId);
     if (at<int>(pl, pf::kAction) != 12 || !keeps_marks(id)) {
-        if (m->shown) shell_fx(s, 0x23, false);   // never impacted (ec130_01v6)
+        if (m->shown && !m->human) shell_fx(s, 0x23, false);   // never impacted (ec130_01v6)
         api->shells->end(s);
         return;
     }
     if (!m->shown && m->age >= m->appear) {   // the mark (Combo B #0x22 ec130_01v5; Rapid Slash #0x7B)
         m->shown = 1;
-        shell_fx(s, m->iai ? 0x7B : 0x22, true);
+        if (!m->human) shell_fx(s, m->iai ? 0x7B : 0x22, true);   // human form: no embedded blade
+        if (m->iai && !m->human) mark_sound_where(s, m, kSoundMarkAppear);
+        m->sound_step = 1;
+        m->sound_timer = kMarkAppearSeFrame;
     }
     if (!m->iai && !m->tagged && m->age >= m->appear + cb::kTagFrame) {   // Combo B's 0-damage tag
         m->tagged = 1;
@@ -107,19 +111,23 @@ void mark_update(dmc4_shell s, void* fp, float dt) {
     }
 }
 
-// a hit of his: a mark on that enemy (up to 5). Combo B: its hits in motion 0x105. Rapid Slash in Devil Trigger (SE
-// checkCreateShell_ComboB with atk 29): every enemy the move hits; SE marks its list of hit enemies on the dash every
-// tick and on the start / end motions while free0 >= 10, so a hit on the end motion after that window (0x12A frame 22)
-// isn't marked
+// a hit of his: a mark on that enemy (up to 5). Combo B: its hits in motion 0x105. Rapid Slash (SE
+// checkCreateShell_ComboB, atk 29 only; ours in human form too, the user 2026-12-13: "human-form rapid slash should
+// also leave multi-hit attacks on enemies hit during the dash"): every enemy the move hits; SE marks its list of hit
+// enemies on the dash every tick and on the start / end motions while free0 >= 10, so a hit on the end motion after
+// that window (0x12A frame 22; human 0x11E by its own free0) isn't marked
 void combob_on_hit(void* pl, void* enemy) {
     if (g_mark_cls < 0 || !alive_enemy(enemy)) return;
     const uint32_t id = at<uint32_t>(pl, pf::kAtckId), mo = motion_word(pl);
     bool iai = false;
-    if (id == cb::kIdRapidDt || id == cb::kIdRapidDtDash) {
+    if (id == cb::kIdRapidDt || id == cb::kIdRapidDtDash || id == cb::kIdRapid || id == cb::kIdRapidDash) {
         iai = true;
     } else if (id == cb::kIdRapidDtEnd) {
         const float fr = frame(pl), from = se_begin(mo, 0x12);
         iai = from < 0.0f || fr < from || se_window(mo, 0x12, fr) != nullptr;
+        if (!iai) return;
+    } else if (id == cb::kIdRapidEnd) {   // SE has no window here (0x11E's free0 is the Stinger jump's): the DT end's
+        iai = frame(pl) < cb::kRapidEndMarkUntil;
         if (!iai) return;
     } else if (id != cb::kIdCombo || (int)mo != cb::kMotCombo) {
         return;
@@ -139,6 +147,7 @@ void combob_on_hit(void* pl, void* enemy) {
         m->player = pl;
         m->target = enemy;
         m->iai = iai ? 1 : 0;
+        m->human = (id == cb::kIdRapid || id == cb::kIdRapidDash || id == cb::kIdRapidEnd) ? 1 : 0;
         m->delay = (int8_t)on;
         uint32_t seed = (uint32_t)api->frame_count() * 2654435761u ^ (uint32_t)(n + 1) * 40503u;
         if (!seed) seed = 3;
