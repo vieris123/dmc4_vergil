@@ -4,9 +4,11 @@
 // every tick (slots.cpp move_player_before): the lock-on target's trailing position, reset when the target changes
 void trick_lag_update(void* pl, VergilFields* f) {
     float t[3];
-    // only while lock-on is held: lockon_target asks the game's getLockOnTarget(1, ...), which picks a target as a side
-    // effect; called every tick without lock-on it broke Trick Up (2026-12-06)
-    void* target = (at<uint32_t>(pl, pf::kBtnOn) & 0x10) ? api->players->lockon_target(pl, t) : nullptr;
+    // the held target, read only (API 19): lockon_target asks the game's getLockOnTarget(1, ...), which picks a target
+    // as a side effect; every tick without lock-on it broke Trick Up (2026-12-06), with lock-on held the target switch
+    // while moving (the user, 2026-12-12: "you can't switch locked on enemy while moving")
+    void* target = !(at<uint32_t>(pl, pf::kBtnOn) & 0x10) ? nullptr
+                 : api->version >= 19 ? api->players->lockon_current(pl, t) : api->players->lockon_target(pl, t);
     if (!target || target != f->lag_target) {
         f->lag_target = target;
         if (target) std::memcpy(f->lag_point, t, 12);

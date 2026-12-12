@@ -32,7 +32,9 @@ constexpr float kSide = 100.0f;                         // cm beside him (his ri
 // effect regardless of busy state", "recall gets the on effect too", the DT flash was "a lightning strike which is kinda
 // off"): SE's DT-off burst for all three, placed where it shows / stood
 constexpr int kActIntro = 34, kFxOn = 0x51, kFxOff = 0x51;
-constexpr uint32_t kNoReplay = 0x80 | 0x100;   // interface: change the sword / the gun (getInterfaceBtnInfo)
+// interface: change the sword / the gun (getInterfaceBtnInfo), change target (the clone holds his target: dmc4_hook
+// copies it, API 19; its own switch would leave it)
+constexpr uint32_t kNoReplay = 0x80 | 0x100 | 0x20;
 constexpr uint32_t kPadUp = 0x10, kPadRight = 0x20, kPadDown = 0x40, kPadLeft = 0x80;   // raw pad (+0x1378 trg)
 
 // the four modes' presses: his character file's actions (dmc4_hook sdk/Bindings, API 18: bindable on the key-config
