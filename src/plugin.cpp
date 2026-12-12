@@ -158,6 +158,9 @@ DMC4_PLUGIN_EXPORT int dmc4_plugin_init(const dmc4_api* a, dmc4_plugin* s, dmc4_
     // the Judgement Cuts have no rows: cut_begin (slot 147) starts them
     static const uint32_t kCutIds[] = {ds::kIdCut, ds::kIdCutJr, ds::kIdAirCut, ds::kIdAirCutJr};
     for (uint32_t id : kCutIds) api->players->add_move(self, character, id, &cut_tick);
+    // SE's isEnableColBit: which hit slots of his motions may turn on (slots.cpp)
+    if (api->version >= 23 && !api->players->hit_slot_filter(self, character, &hit_slot_allowed))
+        api->log(self, DMC4_LOG_WARN, "the hit slot filter isn't in: Force Edge hits land twice");
 
     const char* jdc = api->config_get(self, "jdc_effect");   // "plugin.vergil.jdc_effect"
     g_jdc_effect = jdc && jdc[0] == '1' ? 1 : 0;

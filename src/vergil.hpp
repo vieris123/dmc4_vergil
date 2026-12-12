@@ -153,7 +153,8 @@ struct VergilFields {
     uint32_t dg_start;           // the first entry it may play: none from before a grace ended, none it already played
     DgInput dg_hist[64];
     uint8_t rt_drive_hold;       // melee has been held since Over Drive / Drive: no Round Trip from this hold (slots.cpp)
-    uint8_t dg_pad2[3];
+    uint8_t rapid_melee;         // DT Rapid Slash: 0 / 1 melee held since it started (SE mActFlag[1]), 2 = not in it
+    uint8_t dg_pad2[2];
 };
 static_assert(sizeof(VergilFields) % 16 == 0, "keep the size a multiple of 16");
 
@@ -534,6 +535,8 @@ void __fastcall taunt(void* pl, void*);
 void flip_step(void* pl, int motion, float footwork_interp);
 void __fastcall flipped(void* pl, void*);
 void __fastcall flipped_air(void* pl, void*);
+int hit_slot_allowed(void* pl, int slot);           // the hook's hit slot filter (SE isEnableColBit, slots.cpp)
+void rapid_melee_update(void* pl, VergilFields* f);  // ... its DT Rapid Slash melee latch, every tick
 void __fastcall flip(void* pl, void*);
 // ---- weapons.cpp (V5.1) ----
 namespace wp {   // SE uPlWeapon::ID

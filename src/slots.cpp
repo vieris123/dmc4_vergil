@@ -163,11 +163,60 @@ void __fastcall flipped_air(void* pl, void*) {
 }
 
 
+// SE uPlayerVergil::isEnableColBit 0x4EAA00, asked by the hook before a hit slot of his motion turns on (DX9's
+// uCollisionMgr::move never asks; dmc4_hook API 23 hit_slot_filter). Ids rather than SE's grip check: our attacks keep
+// running with the weapon they started with after a switch, and the ids are each weapon's own.
+// - Force Edge's moves (53-76): slots 3-5 below Concentration level 2, 6-8 from it. Concentration is fixed at level 2
+//   (the user, V6), so 6-8. Without this both sets fired and every Force Edge hit landed twice.
+// - DT Rapid Slash (29; ours also its dash hand-off 0x84) before its end motion 298 (0x12A): slots 0, 1 and 8 only while
+//   melee has been held since it started (SE mActFlag[1], the Rasen Tensho follow-up's hold).
+// - Outside attacks (action 12): slot 3 only after combo A's air trick (SE mIsAirTrickAfterComboA; that case isn't
+//   ported, design change 8), so never.
+namespace col_bit {
+constexpr int kActionAttack = 12;
+constexpr uint32_t kForceEdgeFirst = 53, kForceEdgeLast = 76, kRapidDt = 29, kRapidDtDash = 0x84, kRapidDtEnd = 0x85;
+constexpr int kRapidDtEndMotion = 0x12A;
+constexpr uint8_t kNotInRapid = 2;
+}
+
+void rapid_melee_update(void* pl, VergilFields* f) {
+    const uint32_t id = at<uint32_t>(pl, pf::kAtckId);
+    const bool in_rapid = at<int>(pl, pf::kAction) == col_bit::kActionAttack &&
+                          (id == col_bit::kRapidDt || id == col_bit::kRapidDtDash || id == col_bit::kRapidDtEnd);
+    const bool melee = (at<uint32_t>(pl, pf::kBtnOn) & 1) != 0;
+    if (!in_rapid) {
+        f->rapid_melee = col_bit::kNotInRapid;
+    } else if (f->rapid_melee == col_bit::kNotInRapid) {
+        f->rapid_melee = melee ? 1 : 0;
+    } else if (!melee) {
+        f->rapid_melee = 0;
+    }
+}
+
+int hit_slot_allowed(void* pl, int slot) {
+    if (at<int>(pl, pf::kAction) != col_bit::kActionAttack) return slot != 3;
+    const uint32_t id = at<uint32_t>(pl, pf::kAtckId);
+    if (id >= col_bit::kForceEdgeFirst && id <= col_bit::kForceEdgeLast) {
+        if (slot >= 3 && slot <= 5) return 0;   // Concentration below level 2
+        return 1;                               // 6-8: level 2
+    }
+    if ((id == col_bit::kRapidDt || id == col_bit::kRapidDtDash) && (int)motion_word(pl) != col_bit::kRapidDtEndMotion &&
+        (slot == 0 || slot == 1 || slot == 8)) {
+        VergilFields* f = fields_of(pl);
+        if (!f) return 1;
+        // the move started this tick (its first motion's slots rise before the plugin's next tick): melee now
+        if (f->rapid_melee == col_bit::kNotInRapid) return (at<uint32_t>(pl, pf::kBtnOn) & 1) != 0;
+        return f->rapid_melee;
+    }
+    return 1;
+}
+
 void __fastcall move_player_before(void* pl, void*) {
     using Fn = void(__fastcall*)(void*, void*);
     reinterpret_cast<Fn>(api->players->base_slot(character, 146))(pl, nullptr);
     weapon_change_gate_off(pl);   // switching on every tick; the running attack stays drawn with its weapon (weapons.cpp)
     if (VergilFields* f = fields_of(pl)) {
+        rapid_melee_update(pl, f);
         ds_update(pl, f);
         ds_charge_fx_update(pl, f);
         cut_hits_update(pl, f);

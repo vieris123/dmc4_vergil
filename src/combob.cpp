@@ -59,7 +59,7 @@ static void mark_go(dmc4_shell s, MarkFields* m) {
     m->impact = 1;
     m->pending = 0;
     m->life = cb::kImpactLife;
-    shell_fx(s, 0x21, false);
+    if (!m->human) shell_fx(s, 0x21, false);   // human form: no extra hit effect (the user, 2026-12-13)
     mark_sound_where(s, m, kSoundMarkImpact);
     api->shells->set_collision(s, cb::kImpactCol, m->human ? cb::kHumanImpactAtk : cb::kImpactAtk, cb::kImpactLife, 1);
 }
