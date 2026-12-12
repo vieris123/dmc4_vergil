@@ -110,6 +110,21 @@ int se_free0(void* pl, VergilFields* f) {
 // cAirTrickCtrl::updateTargetPos: the arrival point. The side offset is fixed on the first call with mGround = 0 (SE's
 // beginAction clears it first), so it is always OffsetZAir: 100 + 85 cm short of the target, 150 cm below its point.
 bool alive_enemy(void* u) { return u && api->game->in_moveline(u, 15); }
+void play_sound(void* player, int bank, int id, void* owner, int joint, const float* pos3) {
+    if (api->version >= 22) api->players->sound(player, bank, id, owner, joint, pos3);
+}
+void stop_sound(void* player, int bank, int id) {
+    if (api->version >= 22) api->players->sound_stop(player, bank, id);
+}
+// a looping request and its stop: his only. The stop is for every owner of the id (the API has no per-owner stop) and the
+// Doppelganger's bank is his, so a clone's action change would end his loops, and a clone's loop only its own stop
+// could end: clones play the one-shots alone
+void play_loop_sound(void* player, int bank, int id, void* owner, int joint) {
+    if (!is_clone(player)) play_sound(player, bank, id, owner, joint);
+}
+void stop_loop_sound(void* player, int bank, int id) {
+    if (!is_clone(player)) stop_sound(player, bank, id);
+}
 bool within(void* pl, const float* q, bool limit) {
     if (!limit) return true;
     const float* p = &at<float>(pl, pf::kPos);

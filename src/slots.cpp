@@ -364,11 +364,32 @@ void __fastcall hit_message(void* pl, void*, void* group, void* other) {
     reinterpret_cast<Fn>(api->players->base_slot(character, 37))(pl, nullptr, group, other);
 }
 
+// SE uPlayerVergil::setActionUpperBdy 0x4E6710's sounds: every new action stops these (style bank: Drive's charge loop
+// 0x65, Beowulf's 0x79 / 0x7C / 0x7F / 0x82, and 0x398 / 0x394, whatever plays them); leaving an attack that is or was
+// Judgement Cut End (31) plays style 0x1A0 (msse 450 zettou_KEY_OFF) where he is and core 0x2BB (msse 499 STP_VOICE, cuts
+// his voice); leaving action 23 (the taunt: SE re-enables his weapons there) plays 0x2BB
+constexpr int kStopOnNewAction[] = {0x398, 0x65, 0x394, 0x79, 0x7C, 0x7F, 0x82};
+constexpr int kSoundJceKeyOff = 0x1A0, kSoundStopVoice = 0x2BB;
+constexpr int kActionTaunt = 23;
+void action_change_sounds(void* pl) {
+    for (const int sound_id : kStopOnNewAction) stop_loop_sound(pl, kBankStyle, sound_id);
+    const int old_action = at<int>(pl, 0x14F4);   // mActionNoOld: the base's setActionUpperBdy has just written it
+    if (old_action == 12) {
+        if (at<uint32_t>(pl, pf::kAtckId) == kIdJce || at<uint32_t>(pl, pf2::kAtckIdOld) == kIdJce) {
+            play_sound(pl, kBankStyle, kSoundJceKeyOff, nullptr, -1, &at<float>(pl, pf::kPos));
+            play_sound(pl, kBankCore, kSoundStopVoice);
+        }
+    } else if (old_action == kActionTaunt) {
+        play_sound(pl, kBankCore, kSoundStopVoice);
+    }
+}
+
 // 102 setActionUpperBdy (every action change; setActionAtck runs it too): the base's, then SE's mSetActionClearSpeed
 // (uPlayerSE::setActionUpperBdy): after Trick Side / Trick Down the next action starts with no velocity and no move speed
 void __fastcall set_action_upper(void* pl, void*, int action) {
     using Fn = void(__fastcall*)(void*, void*, int);
     reinterpret_cast<Fn>(api->players->base_slot(character, 102))(pl, nullptr, action);
+    action_change_sounds(pl);
     at<uint8_t>(pl, 0x20C8) = 0;   // mIsFlipCancel: SE's setActionUpperBdy clears it (Combo B sets it again)
     // Beowulf's effect id 12 (Starfall's dive glow, Kick 13's, the charge glow) ends with the action, as SE's
     // setActionUpperBdy ends the charge: the registration alone (EFCT_TYPE_ERASE_RESET) left Starfall's glow on after a

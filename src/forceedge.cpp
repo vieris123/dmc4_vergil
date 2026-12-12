@@ -177,6 +177,8 @@ void helm_tick(void* pl, uint32_t) {
             set_land_stat(pl, true);
             vel_y(pl) = acc_y(pl) = 0.0f;
             clear_motion_attr(pl, 0x10);   // the frozen motion plays on
+            // SE requestAttrWpSe(2, floor): the landing's floor-material sound from his weapon attribute table (API 22)
+            if (api->version >= 22) api->players->sound_floor_weapon(pl);
             phase = 4;
         }
         break;

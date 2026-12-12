@@ -17,6 +17,14 @@ namespace {
 constexpr float kTurn = 0.41887903f;   // setLockOnTargetAngle's 24 degrees a tick
 constexpr float kLv1 = 15.0f, kLv2 = 30.0f, kMax = 45.0f, kJust = 5.0f;
 constexpr int kGlowId = 12;            // the charge glow's effect id (SE setEffectConst id 12)
+// the charge's sounds (style bank; SE moveAtckBeowulf* P2: LeftStraight 0x4D4290, RightBody 0x4D4B20, HyakuretsuKick
+// 0x4D6370, WhirlWindKick 0x4D6BE0, MagmaDrive 0x4D7470, Straight 0x4D85E0). SE plays the one-shots at the joint's place
+// (the effect's), here following that joint; the loops follow him
+constexpr int kSoundChargeLv1 = 0x7A;                             // level 1 reached
+constexpr int kSoundChargeLv2 = 0x7D;                             // level 2 reached, and the max
+constexpr int kSoundChargeDouble = 0x9A;                          // the max, and the just release (isAtckValDouble)
+constexpr int kSoundPunchLoop1 = 0x79, kSoundPunchLoop2 = 0x7C;   // the charge loop from level 1 / 2: punches
+constexpr int kSoundKickLoop1 = 0x7F, kSoundKickLoop2 = 0x82;     // ... kicks (Hyakuretsu, Whirlwind)
 
 // rows (SE atckDefTbl 0x1242AF8 rows 17-30, verbatim; weapon 0xB): attr, id, level, command kind, command, weapon,
 // style, etc, as (1 ground, 2 air), cancel words. Kick 13 = style held + melee (command 81), Lunar Phase = lock-on +
@@ -67,7 +75,16 @@ struct Charge {
     float start[4];      // ... and its first frame
     int joint, max_joint;
     int glow[3];         // the const glow at the start / Lv1 / Lv2 (list 0x39)
+    bool kicks;          // its charge loops are the kick ones (SE: HyakuretsuKick / WhirlWindKick)
+    bool loops_past_release;   // the loops play on through the release (Straight: SE stops them when the dash ends)
 };
+
+int first_loop(const Charge& charge) { return charge.kicks ? kSoundKickLoop1 : kSoundPunchLoop1; }
+int second_loop(const Charge& charge) { return charge.kicks ? kSoundKickLoop2 : kSoundPunchLoop2; }
+void stop_charge_loops(void* pl, const Charge& charge) {
+    stop_loop_sound(pl, kBankStyle, first_loop(charge));
+    stop_loop_sound(pl, kBankStyle, second_loop(charge));
+}
 
 void charge_begin(void* pl, VergilFields* f, const Charge& c) {
     play(pl, c.loop, 4, 5.0f);
@@ -87,16 +104,24 @@ int charge_tick(void* pl, VergilFields* f, const Charge& c) {
         player_fx_joint(pl, 0x24, c.joint, -1);                // ec130_10v0, the level-up flash
         player_fx_end(pl, kGlowId);
         player_fx_joint(pl, c.glow[1], c.joint, kGlowId);
+        play_sound(pl, kBankStyle, kSoundChargeLv1, nullptr, c.joint);
+        play_loop_sound(pl, kBankStyle, first_loop(c));
     }
     if (f->bw_level < 2 && t >= kLv2) {
         f->bw_level = 2;
         player_fx_joint(pl, 0x25, c.joint, -1);                // ec130_10v1
         player_fx_end(pl, kGlowId);
         player_fx_joint(pl, c.glow[2], c.joint, kGlowId);
+        play_sound(pl, kBankStyle, kSoundChargeLv2, nullptr, c.joint);
+        stop_loop_sound(pl, kBankStyle, first_loop(c));
+        play_loop_sound(pl, kBankStyle, second_loop(c));
     }
     if (f->bw_level < 3 && t >= kMax) {
         f->bw_level = 3;
         player_fx_joint(pl, 0x56, c.max_joint, -1);            // ec130_10v3, the max glow
+        // SE: at Concentration 2 only; the plugin's charge uses level 2's values (no Concentration), so always
+        play_sound(pl, kBankStyle, kSoundChargeLv2, nullptr, c.max_joint);
+        play_sound(pl, kBankStyle, kSoundChargeDouble, nullptr, c.max_joint);
     }
     if (f->bw_level < 3 && melee_held(pl) && no_change_pending(pl)) return -1;
     f->bw_charging = 0;
@@ -105,7 +130,9 @@ int charge_tick(void* pl, VergilFields* f, const Charge& c) {
     if (just) {
         f->bw_just = 1;
         player_fx_joint(pl, 0x26, c.joint, -1);                // ec130_10v2, the just-release flash
+        play_sound(pl, kBankStyle, kSoundChargeDouble, nullptr, c.joint);
     }
+    if (!c.loops_past_release) stop_charge_loops(pl, c);
     return f->bw_level;
 }
 
@@ -134,8 +161,8 @@ struct Hit { uint32_t id; int normal; Charge c; };
 const Hit kHits[] = {
     {bw::kIdLeftStraight, 0x303, {0x318, {0x303, 0x311, 0x340, 0x325}, {8, 0, 0, 0}, 12, 12, {0x29, 0x2A, 0x2B}}},
     {bw::kIdRightBody, 0x304, {0x319, {0x304, 0x312, 0x342, 0x326}, {7, 0, 0, 0}, 8, 8, {0x2C, 0x2D, 0x2E}}},
-    {bw::kIdHyakuretsu, 0x307, {0x31A, {0x307, 0x34C, 0x34D, 0x329}, {31, 31, 31, 31}, 20, 12, {0x2F, 0x31, 0x32}}},
-    {bw::kIdWhirlwind, 0x309, {0x31D, {0x309, 0x34E, 0x34F, 0x327}, {19, 19, 19, 19}, 20, 20, {0x2F, 0x31, 0x32}}},
+    {bw::kIdHyakuretsu, 0x307, {0x31A, {0x307, 0x34C, 0x34D, 0x329}, {31, 31, 31, 31}, 20, 12, {0x2F, 0x31, 0x32}, true}},
+    {bw::kIdWhirlwind, 0x309, {0x31D, {0x309, 0x34E, 0x34F, 0x327}, {19, 19, 19, 19}, 20, 20, {0x2F, 0x31, 0x32}, true}},
 };
 
 void hit_tick(void* pl, uint32_t id) {
@@ -189,7 +216,7 @@ void hit_tick(void* pl, uint32_t id) {
 // ---- Straight (40, moveAtckBeowulfStraight 0x4D85E0): the wind-up, always into the charge loop at its free0, a dash of
 // 450 cm in 4 ticks (or until a hit), then the punch for the level. SE's release motion 788 (block 20) is empty in its
 // LMT: the release goes straight to the dash ----
-const Charge kStraight = {0x317, {0x316, 0x313, 0x344, 0x328}, {0, 0, 0, 0}, 8, 8, {0x2C, 0x2D, 0x2E}};
+const Charge kStraight = {0x317, {0x316, 0x313, 0x344, 0x328}, {0, 0, 0, 0}, 8, 8, {0x2C, 0x2D, 0x2E}, false, true};
 constexpr float kStraightSpeed = 450.0f / 4.0f, kStraightTicks = 4.0f;   // RST_kyori / RST_Time
 
 void straight_tick(void* pl, uint32_t) {
@@ -231,6 +258,7 @@ void straight_tick(void* pl, uint32_t) {
         at<float>(pl, pf::kMoveVel) = 0.0f;
         clear_speed(pl);
         play(pl, kStraight.rel[f->bw_level], 4, 0.0f);
+        stop_charge_loops(pl, kStraight);   // SE: the loops end with the dash, not at the release
         phase = 5;
         break;
     case 5:

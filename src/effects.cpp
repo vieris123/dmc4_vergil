@@ -163,8 +163,9 @@ void motion_effects_update(void* pl, VergilFields* f) {
 // opens (mJustTime > 0: the motion's just frame reached while charging, or the 90-frame charge loop's), the glow goes and
 // the cue comes: a flash on him (#1 ec130_06v6, at joint 151) and the charged glow on the sheath (#5 ec130_06v4, id 8).
 // A just-release cut fired before the cue (attack 17 / 23) still flashes. All of it goes when the charge ends
-// (resetDSlashChargeEffect: ids 7-10). Group and material masks: all, as SE's calls. Not yet: SE 0x104 (charge) /
-// 0x105 / 0x106 (cue) sounds (V7), the DT versions (#0x5C / #0x5D on him, ids 9 / 10) and the hiding rules (V6).
+// (resetDSlashChargeEffect: ids 7-10). Group and material masks: all, as SE's calls. Sounds (style bank, on his joint
+// 151 as SE's): the charge loop 0x104 with the glow; at the cue the loop stops and 0x105 + 0x106 play; the reset stops
+// 0x104 and 0x106. Not yet: the DT versions (#0x5C / #0x5D on him, ids 9 / 10) and the hiding rules (V6).
 // SE puts the glow (#0) and the flash (#1) on his joint 151, where the sheath hangs at his hip; here the sheath is often
 // in his left hand (joint 153, bit 13: his idle, his attacks), so they hung at his hip (the user, 2026-12-05). With the
 // sheath in his hand they play copies on 153 (tools/make_sheath_fx.py: ec130_06v0_hand / ec130_06v6_hand; the sheath
@@ -173,6 +174,12 @@ void motion_effects_update(void* pl, VergilFields* f) {
 // sheath, is the one that works there.) The flash has an id (11, ours) so the charge's reset ends it, as SE's
 // EFCT_TYPE_ERASE_RESET.
 constexpr int kIdFlash = 11;
+constexpr int kSoundCutChargeLoop = 0x104, kSoundCutCue = 0x105, kSoundCutCharged = 0x106;   // SE 0x4EE2B0 / 0x4EDCC0
+constexpr int kSheathJoint = 151;
+static void ds_cue_sounds(void* pl) {
+    play_sound(pl, kBankStyle, kSoundCutCue, nullptr, kSheathJoint);
+    play_loop_sound(pl, kBankStyle, kSoundCutCharged, nullptr, kSheathJoint);   // the reset stops it
+}
 static bool sheath_in_hand(void* pl) { return api->players->motion_seq(pl, 0, 13, 1) != 0; }
 static void ds_fx_on_him(void* pl, int index, int id, bool hand) {
     const char* path = kEfl39[index];
@@ -205,6 +212,7 @@ void ds_charge_fx_update(void* pl, VergilFields* f) {
         if (f->ds_fx_phase == 0) {
             if (!begin) return;
             ds_fx_glow(pl, f);
+            play_loop_sound(pl, kBankStyle, kSoundCutChargeLoop, nullptr, kSheathJoint);
             f->ds_fx_ins = 0;
             f->ds_fx_phase = 1;
         } else if (f->ds_fx_phase == 1 && !comp && sheath_in_hand(pl) != (f->ds_fx_hand != 0)) {
@@ -214,13 +222,21 @@ void ds_charge_fx_update(void* pl, VergilFields* f) {
             api->game->kill_effect(pl, 7);
             ds_fx_flash(pl);
             ds_fx_sheath(pl, 5, 8);
+            stop_loop_sound(pl, kBankStyle, kSoundCutChargeLoop);
+            ds_cue_sounds(pl);
             f->ds_fx_ins = 1;
             f->ds_fx_phase = 2;
         }
         return;
     }
-    if (f->ds_fx_phase == 1 && !f->ds_fx_ins && jr_cut) ds_fx_flash(pl);
-    if (f->ds_fx_phase > 0)
+    if (f->ds_fx_phase == 1 && !f->ds_fx_ins && jr_cut) {
+        ds_fx_flash(pl);
+        ds_cue_sounds(pl);   // SE plays the cue here too, and its reset right after stops 0x106 again
+    }
+    if (f->ds_fx_phase > 0) {
         for (int id = 7; id <= kIdFlash; ++id) api->game->kill_effect(pl, id);
+        stop_loop_sound(pl, kBankStyle, kSoundCutChargeLoop);
+        stop_loop_sound(pl, kBankStyle, kSoundCutCharged);
+    }
     f->ds_fx_phase = 0;
 }

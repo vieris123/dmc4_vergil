@@ -8,7 +8,7 @@
 // 30 degrees a tick, half speed while it turns) and is caught. RT Return (65 / 66, MoveDef files) starts from the same
 // press (etc 12 = the sword is out). Ours (the user, 2026-12-05): with a lock-on target it homes on it and stays on it
 // (SE has that code but never reaches it), and the return keeps cutting (SE's clears the hits).
-// Not ported: the charge effects on the weapon (0x4C / 0x55 / 0x4D), the spin sound, the damage decay per re-arm (x0.9).
+// The charge effects and sounds are drive.cpp's fe_charge_fx_update. Not ported: the damage decay per re-arm (x0.9).
 #include "vergil.hpp"
 
 #include <windows.h>
@@ -39,7 +39,13 @@ struct RtFields {
     uint8_t pad[3];
     void* unit;         // the lock-on target it homes on (ours, the user 2026-12-05; SE's homing is dead code)
     float ofs[3];       // its lock-on point against its position, at the throw
+    float spin_sound_timer;   // ticks to the next spin whoosh (SE mSeTimer: 0 at setThrow, so the first plays at once)
 };
+
+// the spinning sword's whoosh (style bank, following the sword): SE uPlWpVergilForceEdge::update 0x524380 plays it while
+// mIsRoundTrip each time mSeTimer runs out, then sets it to 6
+constexpr int kSoundSpin = 0x6D;
+constexpr float kSpinSoundFrames = 6.0f;
 
 // the target's lock-on point now: its position plus the offset seen at the throw; false = gone or dead
 bool target_point(RtFields* x, float* out) {
@@ -115,6 +121,12 @@ void rt_update(dmc4_shell s, void* fields, float dt) {
     VergilFields* f = pl ? fields_of(pl) : nullptr;
     x->spin += kSpin;   // per tick, as SE's (not scaled by dt)
     set_spin(s, x->yaw + x->spin);
+    x->spin_sound_timer -= dt;
+    if (x->spin_sound_timer <= 0.0f) {
+        float sword_pos[3];   // at the sword's place each time (a sound following the shell would outlive it)
+        if (pl && api->shells->get_pos(s, sword_pos)) play_sound(pl, kBankStyle, kSoundSpin, nullptr, -1, sword_pos);
+        x->spin_sound_timer = kSpinSoundFrames;
+    }
     if (x->state == 1 || x->state == 2) {   // ours: homing on the lock-on target, then staying on it
         rearm(s, x, dt);
         float goal[3];

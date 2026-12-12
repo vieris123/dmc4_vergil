@@ -28,6 +28,13 @@
        0x4E8880; uPlWpVergilYamatoVision / ForceEdgeVision) -->
   <clone body="model\game\pl030\pl030_v" head="model\game\pl030\pl030_v_01" hair="model\game\pl030\pl030_v_02"
          coat="model\game\pl030\pl030_v_03" weapon="model\game\wp042\wp042_v" sheath="model\game\wp042\wp042_v_01"/>
+  <!-- his sounds (V7, Vibed/Vergil/v7_sounds.md): SE's pl030 set converted by Albam (se_sound.py). mtn = the motion
+       sounds (his LMTs' sound events), seif = their layers (the DT voice, rain), common / proper = the core / style00
+       request banks (style00 plays from pl030_core.spc, as in SE), attr_wp = the weapon floor sounds; attr stays the
+       shared common\Foot (SE's is byte-identical). DT: his majin footsteps (the plugin switches the set on DT) -->
+  <sound mtn="sound\se\player\pl030\pl030" seif="sound\se\player\pl030\pl030" common="sound\se\player\pl030\pl030_core"
+         proper="sound\se\player\pl030\pl030_style00" attr_wp="sound\se\player\pl030\pl030_ricochet"/>
+  <sound_dt attr="sound\se\player\pl030\pl030_majin_foot"/>
   <!-- his HUD (dmc4_hook sdk/Cockpits; the plugin's hud.cpp drives it): SE's uHUD_GUI_Vergil layout converted to DX9
        (Vibed/Vergil/hud.md, hud_files.md) on Dante's cockpit, Dante's own pieces off but the rank meter and red orbs.
        Units: 1 = HP, DT, gold orbs and the weapon carousel; 2-5 = the emblem's flipbooks (the Doppelganger) -->

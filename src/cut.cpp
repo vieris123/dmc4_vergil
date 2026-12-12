@@ -218,8 +218,11 @@ void* cut_place(void* pl, VergilFields* f, float out[3]) {
 // hitting at DSlash_BeginColFrame 10 then every DSlash_LoopColFrame 5, DSlash_LoopColCount + 1 = 3 times: Collision\\pl030Shl
 // group lv (spheres of 100 / 250 / 420 cm) with entry lv, the last with lv + 3 (the finisher). lv = his Concentration
 // level (V6: 0 until then). Each shell is placed with SE's +-15 cm jitter on his x / y axes (uPlShl::getStartRndPos).
-// The effect at the first hit (SE DSlash_BeginEffSeFrame 10): ec130_06v1-3 in a random direction. Sounds: V7.
+// The effect at the first hit (SE DSlash_BeginEffSeFrame 10): ec130_06v1-3 in a random direction, with its sound (style
+// bank, where the shell is; SE uPlVergilShell_DSlash::update 0x511040 when mEffSeFrame runs out): a just cut's (or level 2's)
+// first shell 0xEB, its others none; every shell of a plain cut 0xEC.
 int g_cut_cls = -1;
+constexpr int kSoundCutStrong = 0xEB, kSoundCut = 0xEC;
 
 void cut_shell_update(dmc4_shell s, void* fp, float dt) {
     auto* c = static_cast<CutFields*>(fp);
@@ -253,14 +256,19 @@ void cut_shell_update(dmc4_shell s, void* fp, float dt) {
             } else {
                 shell_fx(s, c->lv + 2, false);
             }
+            const bool strong = c->just || c->lv >= 2;
+            float shell_pos[3];
+            void* owner = api->shells->owner(s);
+            if (owner && (!strong || c->index == 0) && api->shells->get_pos(s, shell_pos))
+                play_sound(owner, kBankStyle, strong ? kSoundCutStrong : kSoundCut, nullptr, -1, shell_pos);
         }
         ++c->hits;
     }
     if (c->hits >= total && c->age >= ds::kBeginCol + ds::kLoopCol * total) api->shells->end(s);
 }
 
+// just: a just-release cut (its level up DSlash_JustLvUp is 0 in his file; it picks the shell's sound)
 void cut_spawn(void* pl, VergilFields* f, bool just) {
-    (void)just;   // the just release's level up (DSlash_JustLvUp) is 0 in his file
     if (g_cut_cls < 0) return;
     float pos[3];
     void* unit = cut_place(pl, f, pos);
@@ -275,6 +283,8 @@ void cut_spawn(void* pl, VergilFields* f, bool just) {
     const dmc4_shell s = api->shells->spawn(g_cut_cls, pl, pos, yaw);
     if (auto* c = static_cast<CutFields*>(api->shells->fields(s))) {
         c->lv = 0;
+        c->just = just ? 1 : 0;
+        c->index = (uint8_t)f->cut_count;   // cut_tick counts the shells after each spawn
         c->unit = alive_enemy(unit) ? unit : nullptr;
         if (c->unit) {
             float cc[3];

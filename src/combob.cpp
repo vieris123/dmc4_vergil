@@ -22,6 +22,38 @@ static bool impact_now(void* pl) {
     return false;
 }
 
+// the marks' sounds (style bank; SE uPlVergilShell_ComboB::update 0x50DDC0 mSeRoutine / impact 0x50E450): once a mark
+// shows, AppearSEFrame (20) frames on 0x122 where it is (a Rapid Slash mark plays it as it shows), FireSEFrame (0) on
+// 0x124 following it, HitSEFrame (5) on its routine ends (the tag hit is mark_update's); 0x123 where it is at the impact.
+// The frames are rPlayerParamVergil::mYamato ComboBEffect_AppearSEFrame / FireSEFrame / HitSEFrame (pl030param file
+// offsets 208 / 210 / 212)
+constexpr int kSoundMarkAppear = 0x122, kSoundMarkFire = 0x124, kSoundMarkImpact = 0x123;
+constexpr float kMarkAppearSeFrame = 20.0f, kMarkFireSeFrame = 0.0f, kMarkHitSeFrame = 5.0f;
+
+static void mark_sound_where(dmc4_shell s, const MarkFields* m, int id) {
+    float mark_pos[3];
+    if (api->shells->get_pos(s, mark_pos)) play_sound(m->player, kBankStyle, id, nullptr, -1, mark_pos);
+}
+
+static void mark_sounds(dmc4_shell s, MarkFields* m, float dt) {
+    if (m->sound_step == 0 || m->sound_step >= 4) return;
+    m->sound_timer -= dt;
+    if (m->sound_timer > 0.0f) return;
+    switch (m->sound_step) {
+    case 1:
+        if (!m->iai) mark_sound_where(s, m, kSoundMarkAppear);
+        m->sound_timer = kMarkFireSeFrame;
+        break;
+    case 2:
+        mark_sound_where(s, m, kSoundMarkFire);   // at the mark's place (a sound following a deleted shell would read it)
+        m->sound_timer = kMarkHitSeFrame;
+        break;
+    default:
+        break;
+    }
+    ++m->sound_step;
+}
+
 // uPlVergilShell_ComboB::impact's hit: the impact group (atk 6, .col 3, 10 frames) and its effect (#0x21 ec130_01v4)
 static void mark_go(dmc4_shell s, MarkFields* m) {
     m->impact = 1;
@@ -37,6 +69,7 @@ void mark_update(dmc4_shell s, void* fp, float dt) {
     if (!target_center(m->target, c)) { api->shells->end(s); return; }
     api->shells->set_pos(s, c);
     m->age += dt;
+    mark_sounds(s, m, dt);   // SE runs its sound routine whatever the mark's state
     if (m->impact) {   // its impact group runs out
         m->life -= dt;
         if (m->life <= 0.0f) api->shells->end(s);

@@ -7,8 +7,8 @@
 // released at 600), then a ground wave (8 cm a tick; 840 / 1350 / 2250 cm by level, SE's x 3) that follows the floor and goes through
 // enemies, hitting each again every 10 ticks. Concentration-scaled values at level 2.
 // SE's same-time push into Over Drive (style pressed with melee held as Force Edge's A / B combo starts) is same_time_push.
-// Not ported: the charge effects on the weapon (0x49 / 0x4B), the sounds, the boss distances, the hidden 0x10000000
-// ground query.
+// Not ported: the boss distances, the hidden 0x10000000 ground query (the charge effects on the weapon are
+// fe_charge_fx_update below).
 #include "vergil.hpp"
 
 #include <cmath>
@@ -35,6 +35,10 @@ constexpr float kOdRest = 6.0f;                      // OverDrive_RestFrame
 constexpr float kHeight = 75.0f;                     // the waves' height over the floor (height_0)
 constexpr int kDriveGroup = 13, kOdGroup = 12, kDriveAtk = 20, kOdAtk1 = 23, kOdAtk2 = 26;   // pl030Shl
 constexpr int kFxDrive = 0x52, kFxOd = 0x4A, kFxDriveEnd = 0x54, kFxOdEnd1 = 0x53, kFxOdEnd2 = 0x57;
+// sounds (style bank). SE moveAtck_FE_Drive 0x4DA840: the charge loop (msse 103 Drivetameloop) on the sword as the charge
+// motion 1082 starts, a chime there at each level, the loop stopped on the release (1083). SE uPlVergilShell_Drive::setEfct
+// 0x50F300 (the wave's end effect): 0xA5 where the ground wave ends, 0xA4 where an Over Drive wave ends
+constexpr int kSoundChargeLoop = 0x65, kSoundChargeLevel = 0x4F, kSoundDriveEnd = 0xA5, kSoundOverDriveEnd = 0xA4;
 
 const uint32_t kRows[2][14] = {
     // Over Drive: COMMAND 81 (style held + melee), etc 14 (sword not thrown, not in Over Drive), ground, C_COMMAND
@@ -111,6 +115,10 @@ void finish(dmc4_shell s, DriveFields* x) {
     if (x->ending) return;
     x->ending = 1;
     shell_fx(s, x->index == 0 ? kFxDriveEnd : x->index == 1 ? kFxOdEnd1 : kFxOdEnd2, false);
+    float wave_pos[3];
+    void* owner = api->shells->owner(s);
+    if (owner && api->shells->get_pos(s, wave_pos))
+        play_sound(owner, kBankStyle, x->index == 0 ? kSoundDriveEnd : kSoundOverDriveEnd, nullptr, -1, wave_pos);
     if (x->index == 0) api->shells->end(s);
     else x->rest = kOdRest;
 }
@@ -306,6 +314,7 @@ void drive_tick(void* pl, uint32_t) {
         if (motion_end(pl)) {
             api->players->set_motion(pl, 0x43A, 0, 0.0f, 0.0f, 1.0f);
             f->timer0 = 0.0f;
+            play_loop_sound(pl, kBankStyle, kSoundChargeLoop, force_edge_model(pl));
             ++phase;
         }
         break;
@@ -313,12 +322,15 @@ void drive_tick(void* pl, uint32_t) {
         f->timer0 += delta(pl);
         if (f->fe_tier == 0 && f->timer0 >= kChargeLv2) {
             f->fe_tier = 1;
+            play_sound(pl, kBankStyle, kSoundChargeLevel, force_edge_model(pl));
         } else if (f->fe_tier == 1 && f->timer0 >= kChargeLv3) {
             f->fe_tier = 2;
+            play_sound(pl, kBankStyle, kSoundChargeLevel, force_edge_model(pl));
             break;   // SE: the release isn't looked at on the tick the level goes to 2
         }
         if (!melee_held(pl) || f->timer0 >= kChargeMax) {
             api->players->set_motion(pl, 0x43B, 0, 0.0f, 0.0f, 1.0f);
+            stop_loop_sound(pl, kBankStyle, kSoundChargeLoop);
             ++phase;
         }
         break;
@@ -477,9 +489,12 @@ void same_time_push(void* pl, VergilFields* f) {
 //   also end once the sword is thrown (our thrown sword is a shell, the attached model hidden).
 // - Drive's charge loop (75, phase 2): 0x49 (id 16) at once, 0x4B at Drive_ChargeLv2 (60) and Lv3 (180); it fades
 //   when the loop ends.
-// Not ported: the charge sounds (V7), hiding them while he is see-through (setEffectTransId).
+// Round Trip's charge sounds (style bank, on him; SE updateRoundTripEffect / resetRoundTripEffect 0x4EDF50): the charge
+// loop 0x4C with the first glow, 0x4E at the full hold (the loop plays on), the loop stopped when the effects reset. Drive's
+// are in drive_tick. Not ported: hiding the effects while he is see-through (setEffectTransId).
 void fe_charge_fx_update(void* pl, VergilFields* f) {
     constexpr int kRtId = 14, kDriveId = 16;
+    constexpr int kSoundRtChargeLoop = 0x4C, kSoundRtChargeFull = 0x4E;
     constexpr uint16_t kRtEffectFrame = 30, kRtFull = 105;
     const bool fe = held_weapon(pl) == wp::kForceEdge;
     f->fe_hold = fe && melee_held(pl) ? (uint16_t)(f->fe_hold < 0xFFFF ? f->fe_hold + 1 : 0xFFFF) : 0;
@@ -491,15 +506,18 @@ void fe_charge_fx_update(void* pl, VergilFields* f) {
         if (f->rt_fx_phase > 0) {
             if (fe) player_fx_end(pl, kRtId);
             else player_fx_kill(pl, kRtId);
+            stop_loop_sound(pl, kBankStyle, kSoundRtChargeLoop);
         }
         f->rt_fx_phase = 0;
     } else if (f->rt_fx_phase == 0 && f->fe_hold >= kRtEffectFrame) {
         model_fx(pl, sword, 0x4C, kRtId);
+        play_loop_sound(pl, kBankStyle, kSoundRtChargeLoop);
         f->rt_fx_phase = 1;
     } else if (f->rt_fx_phase == 1 && f->fe_hold >= kRtFull) {
         player_fx_end(pl, kRtId);
         model_fx(pl, sword, 0x55, -1);
         model_fx(pl, sword, 0x4D, kRtId);
+        play_sound(pl, kBankStyle, kSoundRtChargeFull);
         f->rt_fx_phase = 2;
     }
     // Drive

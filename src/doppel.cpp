@@ -208,8 +208,5 @@ void doppel_update(void* pl, VergilFields* f) {
     // its body and his don't push each other: the hook's push-pair rule for a clone and its owner (CoopPvp push_blocked;
     // a zero push-capsule radius sank it 50 cm into the floor, the capsule also keeps a body on the ground)
     if (f->dg_weapon_pending && api->weapons && give_weapon(c, held_weapon(pl))) f->dg_weapon_pending = 0;
-    if (VergilFields* cf = fields_of(c)) {   // his form, no change of its own (it doesn't trigger DT itself)
-        if (cf->dt_type != f->dt_type && api->players->set_form(c, f->dt_type)) cf->dt_type = cf->dt_req = f->dt_type;
-        cf->dt_wings = f->dt_wings;
-    }
+    // its form follows his on its own tick (devil.cpp dt_update): a set_form from here raced its move job
 }

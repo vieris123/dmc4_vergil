@@ -59,6 +59,9 @@ void stats(void* pl, bool on) {
     if (void* w = at<void*>(pl, 0x145C)) at<float>(w, 4) = r * at<float>(pl, 0x1474);
 }
 
+// his DT sounds (core bank; SE updateChgDevilType / setupMajin / reqVergil, Dante's same ids: sound_use_vergil.md)
+constexpr int kSoundDtStart = 0xDB, kSoundDtOn = 0xDD, kSoundDtOff1 = 0xDE, kSoundDtOff2 = 0xDC;
+
 // SE reqMajin: a new form asked for (from human: the stats and effect 0x4F; between forms: the full change again)
 void request(void* pl, VergilFields* f, int form) {
     if (f->dt_req == form) return;
@@ -68,6 +71,7 @@ void request(void* pl, VergilFields* f, int form) {
     if (from_human) {
         stats(pl, true);
         player_fx_reg(pl, kFxOn, -1);
+        play_sound(pl, kBankCore, kSoundDtStart);   // SE updateChgDevilType: 0xDB once as the change starts
     }
 }
 
@@ -79,6 +83,8 @@ void finish(void* pl, VergilFields* f) {
     stats(pl, false);
     player_fx_kill(pl, kAuraId);
     player_fx_reg(pl, kFxOff, -1);
+    play_sound(pl, kBankCore, kSoundDtOff1);   // SE reqVergil: 0xDE, then 0xDC
+    play_sound(pl, kBankCore, kSoundDtOff2);
 }
 
 // the moves a press waits for (SE: mReserveDevilTrigger, done by the trick's phase 3 / JCE past Zetto_EndDevilFrame 90)
@@ -156,7 +162,18 @@ bool __fastcall check_devil_trigger(void* pl, void*) {
 // every tick (slot 146): reservations, the form following the style weapon, the change (flash, swap), the wings
 void dt_update(void* pl, VergilFields* f) {
     if (api->version < 17) return;
-    if (is_clone(pl)) {   // a Doppelganger shows his form (doppel.cpp sets it), wings and all
+    // SE updateEffect: rSndIf work 0 = in DT, so every voice line adds its majin layer (the demonic double voice)
+    if (api->version >= 22) api->players->sound_work(pl, 0, f->dt_type != 0 ? 1 : 0);
+    if (is_clone(pl)) {   // a Doppelganger shows his form, wings and all (no change of its own: it never triggers DT)
+        // Set here, on its own tick: the player line's units move as parallel jobs (sUnit::move 0x8DC290 queues each
+        // unit's move), so set_form called from his tick (doppel.cpp until 2026-12-12) freed its joints while its own
+        // job was reading them (crashes at 0x9EBF46 updateWorldMatrix / 0x4477F3 under cCnsIK / 0x9E90F8, on DT off)
+        const VergilFields* owner_fields = fields_of(api->players->clone_owner(pl));
+        if (owner_fields) {
+            const uint8_t owner_form = owner_fields->dt_type;
+            if (f->dt_type != owner_form && api->players->set_form(pl, owner_form)) f->dt_type = f->dt_req = owner_form;
+            f->dt_wings = owner_fields->dt_wings;
+        }
         api->players->set_coat_hidden(pl, f->dt_wings);
         return;
     }
@@ -173,7 +190,14 @@ void dt_update(void* pl, VergilFields* f) {
             const bool from_human = f->dt_type == 0;
             api->players->set_form(pl, f->dt_req);
             f->dt_type = f->dt_req;
-            if (from_human) player_fx_reg(pl, kFxAura, kAuraId);   // the aura (SE id 17, EFCT_TYPE_NOT_ERASE)
+            if (from_human) {
+                player_fx_reg(pl, kFxAura, kAuraId);   // the aura (SE id 17, EFCT_TYPE_NOT_ERASE)
+                // SE setupMajin: the DT sound set (his majin footsteps) and "majin on"
+                if (api->version >= 22) api->players->sound_set(pl, 1);
+                play_sound(pl, kBankCore, kSoundDtOn);
+            } else if (!f->dt_type && api->version >= 22) {
+                api->players->sound_set(pl, 0);   // SE setupVergil: back to the normal set
+            }
             if (!f->dt_type) f->dt_wings = 0;
         }
         float rgb[3] = {1.0f, 1.0f, 1.0f};

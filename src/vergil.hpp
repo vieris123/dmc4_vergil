@@ -231,7 +231,7 @@ constexpr uintptr_t kActStat = 0x1554, kAtckIdOld = 0x1568, kRotIsMove = 0x1708,
 // while its motion's free0 (0x12) is on: each is a sphere at the target (Lv1: 100 cm) hitting at 10 / 15 frames (entry
 // 0, Collision\pl030Shl) and 20 (the finisher, entry 3), as uPlVergilShell_DSlash with LoopColCount 2. Not ported yet:
 // Concentration levels (V6: Lv2 / Lv3 = 250 / 420 cm, entries 1-2 / 4-5), SE's last-attacked target without a lock-on,
-// the charge / cut effects and sounds (effects later), the air cuts' rise per air attack (mJumpAtckCnt).
+// the charge / cut effects (effects later; the sounds are effects.cpp's / cut.cpp's), the air cuts' rise per air attack (mJumpAtckCnt).
 namespace ds {
 constexpr float kTameSeqBegin = 25.0f, kJustReserve = 1.0f, kJustFrame = 4.0f, kTameLoop = 90.0f, kJustInterval = 60.0f,
                 kEffectTame = 5.0f;   // DSlash_EffectTameFrame: charge frames before the charge glow
@@ -263,7 +263,7 @@ constexpr uint32_t kMelee = 0x1;
 // next spot of SSword_Pos. The sword waits SSword_ShotFrame frames aiming at the lock-on (soft) target, then flies
 // straight; the hit that sticks is its only damage; stuck, it stays SSword_StabFrame frames (4 at most in one enemy).
 // Values: rPlayerParamVergil::mSSword (chartbl\pl030param; Vibed/RE/pl030param_fields.json) at sword level 2 (SE's skill
-// mSSwordLv; every skill is his). Not yet: effects / sounds (stand-ins wait for Albam's SE effects), the shot pose
+// mSSwordLv; every skill is his). Sounds: swords.cpp. Not yet: effects (stand-ins wait for Albam's SE effects), the shot pose
 // (setPoseHold), Concentration, the DT mirrored shot, automatic mode.
 namespace ss {
 constexpr int kLv = 2;
@@ -283,7 +283,7 @@ constexpr const char* kModel = "model\\game\\wp045\\wp045_01";
 // 58 / 61-64, attr 9, in the C_GUN window like the single sword; the commands' directions against the lock-on target):
 // Circle = the gun held 40 frames, stick at rest, or 60 frames with the lock-on and any direction; Gale = lock-on + back
 // + the gun held 20; Assault = lock-on + forward + the gun held 20; Rain = lock-on, back then forward (15 frames each)
-// and a gun press. Not yet: effects / sounds, Gale's stuck sword, the circle kept across room changes, Concentration.
+// and a gun press. Sounds: swords.cpp. Not yet: effects, Gale's stuck sword, the circle kept across room changes, Concentration.
 namespace fm {
 enum Kind : uint8_t { kNone = 0, kCircle = 1, kGale = 2, kAssault = 3, kRain = 4 };
 constexpr float kCost = 1000.0f;
@@ -318,7 +318,7 @@ constexpr int kRainNum = 24, kRainCol = 30, kRainAtk = 45, kRainPinAtk = 46;
 // makes a 0-damage tag hit (Collision\pl030Shl group 16, entry 32). The impact motion (hand-off 0x88, motion 0x108) at
 // its free0 (frame 17: the MoveDef file's trigger) makes every mark hit (group 3, entry 6: 90 damage, slow 1.5 for 10
 // frames through sdk/HitSlow), then they go; leaving the combo first takes them away unimpacted. Not yet: effects
-// (ec130_01v4-6), sounds, the shakes, the air-trick timer it gives the target, DT Rapid Slash's IAI marks (V6).
+// (ec130_01v4-6), the shakes, the air-trick timer it gives the target, DT Rapid Slash's IAI marks (V6).
 namespace cb {
 constexpr uint32_t kIdCombo = 7, kIdImpact = 0x88;
 constexpr int kMotCombo = 0x105, kMotImpact = 0x108;
@@ -350,7 +350,8 @@ struct FormFields {
     float dir[3];
     uint8_t kind, phase, index, count;
     int8_t hits;
-    uint8_t armed, pin, pad;
+    uint8_t armed, pin;
+    uint8_t shot_sound;   // Circle: the sword that also plays the release's whoosh on him when it shoots (SE mShotSound)
 };
 
 struct MarkFields {
@@ -359,13 +360,18 @@ struct MarkFields {
     float age, appear, life;
     uint8_t tagged, impact, shown, iai;   // iai: a Rapid Slash (DT) mark (SE mIsIAI)
     int8_t delay;                         // its order on that enemy (SE mDelayIndex): the impacts' stagger
-    uint8_t pending, pad[2];              // pending: the impact is set off, waiting out its stagger
+    uint8_t pending;                      // the impact is set off, waiting out its stagger
+    uint8_t human;                        // ours: a human-form Rapid Slash mark: no blade, a plain hit
+    uint8_t sound_step;                   // its sound routine (SE mSeRoutine): 0 not shown yet, 1-3 the timers, 4 done
     float impact_timer;                   // ... frames left (SE mImpactTimer)
+    float sound_timer;                    // frames to the routine's next step (SE mSeTimer)
 };
 
 struct CutFields {
     float age;
-    uint8_t hits, lv, pad[2];
+    uint8_t hits, lv;
+    uint8_t just;     // a just-release cut's shell (SE mJust: its sound)
+    uint8_t index;    // its number in the cut (SE mIndex: the just sound plays on the first only)
     void* unit;       // the enemy it landed on (ours: followed until the first hit), null = a fixed spot
     float ofs[3];     // its place relative to that enemy's centre (SE's point choice and jitter kept)
 };
@@ -407,6 +413,14 @@ void init_jump_begin(void* pl, int type);
 void body_weight(void* pl, int32_t w);
 int se_free0(void* pl, VergilFields* f);
 bool alive_enemy(void* u);
+// his sounds (dmc4_hook API 22 players->sound; the banks of his character file's sound set): SE's cSECtrl::request /
+// stop (Vibed/RE/sound_use_vergil.md section 2). Banks: 0 core, 1 style. joint -1 = on the owner (NULL = him)
+enum SoundBank : int { kBankCore = 0, kBankStyle = 1 };
+void play_sound(void* player, int bank, int id, void* owner = nullptr, int joint = -1, const float* pos3 = nullptr);
+void stop_sound(void* player, int bank, int id);
+// looping sounds (the charge loops) and their stops: skipped for a Doppelganger (helpers.cpp)
+void play_loop_sound(void* player, int bank, int id, void* owner = nullptr, int joint = -1);
+void stop_loop_sound(void* player, int bank, int id);
 bool within(void* pl, const float* q, bool limit = true);
 uintptr_t lock_target(void* pl, int a, int b);
 void* lock_unit(uintptr_t t);

@@ -3,6 +3,39 @@
 
 int g_sword_cls = -1;
 
+// the swords' sounds (style bank, through their owner's banks; SE uPlVergilShell_SummonsSword::setPhase 0x518270 /
+// hitMessage 0x517790 / setEfct 0x517370 / update 0x5189C0, the formation shells' setPhase / hitMessage / kill and
+// uPlayerVergil's create / delete / break functions; Vibed/RE/sound_use_vergil.md section 2)
+namespace {
+constexpr int kSoundAppear = 0x122;        // a sword appears (msse 290 df_genri_appear)
+constexpr int kSoundBreak = 0x123;         // a sword breaks / hits / ends (msse 291 df_genei_broken)
+constexpr int kSoundShot = 0x124;          // the single sword's shot, following it
+constexpr int kSoundCircleMade = 0x125;    // createSSwordCircleEffect 0x4EDE50, on him
+constexpr int kSoundGaleSpin = 0x127;      // Gale's first sword: the spin (phase 1), at the target's centre
+constexpr int kSoundGalePull = 0x128;      // ... the pull-out (phase 2)
+constexpr int kSoundAssaultMade = 0x129;   // createSSwordAssaultEffect 0x4EDEE0, on him
+constexpr int kSoundFormShot = 0x12A;      // a Circle / Assault sword's shot, following it
+constexpr int kSoundRainShown = 0x12B;     // Rain's first sword shows
+constexpr int kSoundRainFall = 0x130;      // each Rain sword falls
+constexpr int kSoundCircleBreak = 0x131;   // requestSSwordCircleBreakSe 0x4EDEA0: a Circle sword breaks
+constexpr int kSoundCircleRelease = 0x140; // deleteSSwordCircle 0x4F5E60: the release, on him
+constexpr int kSoundCircleShotHim = 0x145; // Circle's shot with mShotSound (the first sword released), on him
+
+// one-shots: where the shell is now (SE's &mPos requests), or following it (SE's (this, -1) requests)
+void sound_where(dmc4_shell shell, int id) {
+    void* owner = api->shells->owner(shell);
+    float shell_pos[3];
+    if (owner && api->shells->get_pos(shell, shell_pos)) play_sound(owner, kBankStyle, id, nullptr, -1, shell_pos);
+}
+// at the shell's place now, not following it: a sound following a unit keeps reading the unit's position, and a shell
+// can be deleted before the sound ends (2026-12-13, after the joint-follow crash)
+void sound_following(dmc4_shell shell, int id) {
+    void* owner = api->shells->owner(shell);
+    float shell_pos[3];
+    if (owner && api->shells->get_pos(shell, shell_pos)) play_sound(owner, kBankStyle, id, nullptr, -1, shell_pos);
+}
+} // namespace
+
 
 // where spot i is for him now: his position + SSword_Pos[i] turned by his yaw (x right, y up, z ahead)
 void ss_spot(void* pl, int i, float out[3]) {
@@ -43,6 +76,7 @@ void sword_update(dmc4_shell s, void* fp, float dt) {
             api->shells->set_velocity(s, v, 1);
             api->shells->set_collision(s, ss::kCol[ss::kLv], ss::kAtk[ss::kLv], 9999.0f, 0);
             shell_fx(s, 0x0E, true);   // the trail
+            sound_following(s, kSoundShot);
             w->time = 0.0f;
             w->max_time = ss::kRange[ss::kLv] / ss::kSpeed;
             w->phase = 2;
@@ -54,7 +88,11 @@ void sword_update(dmc4_shell s, void* fp, float dt) {
         break;
     case 3:   // stuck: until its time is up or the enemy goes
         w->frame -= dt;
-        if (w->frame <= 0.0f || !api->shells->stuck_to(s)) { shell_fx(s, 0x0F, false); api->shells->end(s); }
+        if (w->frame <= 0.0f || !api->shells->stuck_to(s)) {
+            shell_fx(s, 0x0F, false);
+            sound_where(s, kSoundBreak);   // SE update: the stab's end, at its stuck place
+            api->shells->end(s);
+        }
         break;
     }
 }
@@ -67,6 +105,7 @@ void sword_hit(dmc4_shell s, void* fp, const dmc4_shell_hit* h) {
     api->shells->clear_collision(s);
     if (!h->victim || !h->can_stick) {
         shell_fx(s, 0x0F, false);   // it breaks (setEfct: 0x0F + SE 0x123)
+        sound_where(s, kSoundBreak);
         api->shells->end(s);
         return;
     }
@@ -94,6 +133,7 @@ void sword_hit(dmc4_shell s, void* fp, const dmc4_shell_hit* h) {
 
 void sword_wall(dmc4_shell s, void* fp, const float*, const float*) {
     shell_fx(s, 0x0F, false);   // setWallHit / setEfct: it breaks on the stage
+    sound_where(s, kSoundBreak);
     api->shells->end(s);
 }
 
@@ -193,11 +233,17 @@ void form_inputs(void* pl, VergilFields* f) {
     if (!gun_held(pl)) { f->circle_released = 1; f->circle_push = 0.0f; return; }
     if (!f->circle_released) return;
     f->circle_push += dt;
-    if (f->circle_push >= fm::kCirPushShot) {
+    if (f->circle_push >= fm::kCirPushShot) {   // deleteSSwordCircle: setPreShoot on each, the first marked for the
+        bool marked = false;                     // release's whoosh at its shot (mShotSound); 0x140 on him
         for (int i = 0; i < nc && i < 16; ++i) {
             auto* w = static_cast<FormFields*>(api->shells->fields(cir[i]));
-            if (w && w->phase < 3) { w->phase = 3; w->frame = fm::kCirRotStop; }
+            if (w && w->phase < 3) {
+                w->phase = 3;
+                w->frame = fm::kCirRotStop;
+                if (!marked) { w->shot_sound = 1; marked = true; }
+            }
         }
+        play_sound(pl, kBankStyle, kSoundCircleRelease);
         f->circle_released = 0;
         f->circle_push = 0.0f;
     }
@@ -224,6 +270,7 @@ void form_create(void* pl, uint8_t kind) {
     switch (kind) {
     case fm::kCircle:
         player_fx(pl, 0x3A);   // the summon on him
+        play_sound(pl, kBankStyle, kSoundCircleMade);
         for (int i = 0; i < fm::kCirNum; ++i) {
             const dmc4_shell s = form_spawn(pl, kind, i, fm::kCirNum, p);
             if (auto* w = static_cast<FormFields*>(api->shells->fields(s))) {
@@ -238,6 +285,7 @@ void form_create(void* pl, uint8_t kind) {
     case fm::kGale: {
         float c[3];
         if (!target_center(target, c)) return;
+        play_sound(pl, kBankStyle, kSoundGaleSpin, nullptr, -1, c);   // SE setPhase(1): the first sword, at the centre
         for (int i = 0; i < fm::kGaleNum; ++i) {
             const dmc4_shell s = form_spawn(pl, kind, i, fm::kGaleNum, c);
             shell_fx(s, 0x36, true);   // its aura
@@ -252,6 +300,7 @@ void form_create(void* pl, uint8_t kind) {
         break;
     }
     case fm::kAssault:
+        play_sound(pl, kBankStyle, kSoundAssaultMade);
         for (int i = 0; i < fm::kAsNum; ++i) {
             const dmc4_shell s = form_spawn(pl, kind, i, fm::kAsNum, p);
             if (auto* w = static_cast<FormFields*>(api->shells->fields(s))) {
@@ -352,7 +401,11 @@ void circle_update(dmc4_shell s, FormFields* w, float dt) {
         }
         circle_place(s, w);
         w->frame -= dt;
-        if (w->frame <= 0.0f) { shell_fx(s, 0x18, false); api->shells->end(s); }   // its time is up: it breaks
+        if (w->frame <= 0.0f) {   // its time is up: it breaks (SE setPhase(8))
+            shell_fx(s, 0x18, false);
+            sound_where(s, kSoundCircleBreak);
+            api->shells->end(s);
+        }
         break;
     case 3:   // setPreShoot: the spin stops, a frame's wait
         w->speed = w->speed > 0.0f ? w->speed - fm::kCirSpeed / fm::kCirRotStop * dt : 0.0f;
@@ -382,6 +435,8 @@ void circle_update(dmc4_shell s, FormFields* w, float dt) {
             api->shells->set_velocity(s, v, 1);
             api->shells->set_collision(s, fm::kCirShotCol, fm::kCirShotAtk, 9999.0f, 0);
             shell_fx(s, 0x3D, true);   // the shot
+            sound_following(s, kSoundFormShot);
+            if (w->shot_sound) play_sound(w->player, kBankStyle, kSoundCircleShotHim);
             w->phase = 7;
             w->timer = 0.0f;
         }
@@ -402,7 +457,12 @@ void gale_update(dmc4_shell s, FormFields* w, float dt) {
         w->angle += w->speed * 0.0174533f * dt;
         w->speed *= std::pow(fm::kGaleRotRate, dt);
         w->frame -= dt;
-        if (w->frame <= 0.0f && !gun_held(w->player)) { w->phase = 2; w->frame = fm::kGalePullFrame; w->timer = 0.0f; }
+        if (w->frame <= 0.0f && !gun_held(w->player)) {
+            w->phase = 2;
+            w->frame = fm::kGalePullFrame;
+            w->timer = 0.0f;
+            if (w->index == 0) play_sound(w->player, kBankStyle, kSoundGalePull, nullptr, -1, w->pos);   // SE setPhase(2)
+        }
         break;
     case 2:   // pulled out
         w->radius += fm::kGalePullSpeed * std::pow(fm::kGalePullRate, w->timer) * dt;
@@ -486,6 +546,7 @@ void assault_update(dmc4_shell s, FormFields* w, float dt) {
             api->shells->set_velocity(s, v, 1);
             api->shells->set_collision(s, fm::kAsCol, fm::kAsAtk, 9999.0f, 1);   // level 2: it pierces
             shell_fx(s, 0x3D, true);   // the shot
+            sound_following(s, kSoundFormShot);
             w->phase = 5;
             w->timer = 0.0f;
         }
@@ -502,7 +563,12 @@ void rain_update(dmc4_shell s, FormFields* w, float dt) {
     switch (w->phase) {
     case 1:   // hidden a moment
         w->frame -= dt;
-        if (w->frame <= 0.0f) { w->phase = 2; api->shells->show(s, 1); shell_fx(s, 0x3F, true); }   // shown, its aura
+        if (w->frame <= 0.0f) {   // shown, its aura
+            w->phase = 2;
+            api->shells->show(s, 1);
+            shell_fx(s, 0x3F, true);
+            if (w->index == 0) sound_where(s, kSoundRainShown);
+        }
         break;
     case 2:   // shown, waiting for the gun to go up
         if (!gun_held(w->player)) { w->phase = 3; w->frame = w->index * fm::kRainDraw; }
@@ -522,6 +588,7 @@ void rain_update(dmc4_shell s, FormFields* w, float dt) {
             api->shells->set_velocity(s, v, 1);
             api->shells->set_collision(s, fm::kRainCol, fm::kRainAtk, 30.0f, 1);
             shell_fx(s, 0x40, true);   // the fall's trail
+            sound_where(s, kSoundRainFall);
             w->phase = 5;
             w->timer = 0.0f;
         }
@@ -533,7 +600,11 @@ void rain_update(dmc4_shell s, FormFields* w, float dt) {
         break;
     case 6:   // in the ground
         w->frame -= dt;
-        if (w->frame <= 0.0f) { shell_fx(s, 0x18, false); api->shells->end(s); }
+        if (w->frame <= 0.0f) {   // SE kill: the break effect and 0x123
+            shell_fx(s, 0x18, false);
+            sound_where(s, kSoundBreak);
+            api->shells->end(s);
+        }
         break;
     }
 }
@@ -551,8 +622,20 @@ void form_hit(dmc4_shell s, void* fp, const dmc4_shell_hit* h) {
     auto* w = static_cast<FormFields*>(fp);
     switch (w->kind) {
     case fm::kCircle:   // each hit wears the circle down; the shot breaks on its first
-        if (w->phase == 7) { shell_fx(s, 0x0F, false); api->shells->end(s); break; }
-        if (--w->hits <= 0) { shell_fx(s, 0x18, false); api->shells->end(s); }
+        if (w->phase == 7) {
+            shell_fx(s, 0x0F, false);
+            sound_where(s, kSoundBreak);   // SE hitMessage in phase 7
+            api->shells->end(s);
+            break;
+        }
+        if (--w->hits <= 0) {
+            shell_fx(s, 0x18, false);
+            sound_where(s, kSoundCircleBreak);   // SE setPhase(8) through requestSSwordCircleBreakSe
+            api->shells->end(s);
+        }
+        break;
+    case fm::kAssault:   // SE hitMessage: 0x123 on every hit (it pierces on)
+        sound_where(s, kSoundBreak);
         break;
     case fm::kRain: {   // uPlVergilShell_SSwordRain::hitMessage 0x516920 + updateHitPhase
         if (!h->victim || !api->game->in_moveline(h->victim, 15)) break;
@@ -627,6 +710,7 @@ void ss_check_shot(void* pl, VergilFields* f) {
         sword_aim(s, w);
         shell_fx(s, 0x11, true);   // its aura (kept)
         shell_fx(s, 0x0D, true);   // it appears
+        play_sound(pl, kBankStyle, kSoundAppear, nullptr, -1, pos);   // SE setPhase(PHASE_WAIT), where it appears
     }
     f->ss_index = (uint8_t)((i + 1) % 6);
     f->ss_interval = ss::kInterval[ss::kLv];
