@@ -110,6 +110,58 @@ void flip_step(void* pl, int motion, float footwork_interp) {
 void __fastcall flipped(void* pl, void*) { flip_step(pl, 0x101, 9.0f); }
 void __fastcall flip(void* pl, void*) { flip_step(pl, 0x102, 10.0f); }
 
+// 165 moveActFlippedAir (SE 248, uPlayerVergil 0x4E7AD0): an air attack bounced off a guard (uPlayer::reverseMessage
+// sets action 30). Dante's version takes its speeds from his own parameter block (+0x1EA8), which Vergil's object
+// doesn't fill: he stopped in mid-air and stayed in action 30 for good (the user, 2026-12-13, Bianco Angelo's shield).
+// SE's: motion 29, knocked back against his facing with rPlayerParamVergil::mBase AirFlipped_*, steered by the stick
+// (uPlayer::adjustJumpSpeed(-1): the jump table's control), until he lands. SE's replay of the motion from frame 44 on
+// free0 >= 2 never fires (SE's motion 29 has no free0), so it isn't ported.
+namespace air_flip {
+constexpr float kSpeedY = 14.5f, kAddY = -0.85f, kSpeedXZ = 4.0f, kAddXZ = -0.05f;
+constexpr int kMotion = 29, kJumpTypeBack = 2;
+// DX9 uPlayer: mJump.data +0x16B4 (36-byte entries [mode][5 types], control at +32), type +0x16B8, mode +0x16BC; stick
+// power +0x141C, move angle +0x1E24 (uPlayer::adjustJumpSpeed 0x7ACCE0)
+constexpr uintptr_t kJumpData = 0x16B4, kJumpType = 0x16B8, kJumpMode = 0x16BC, kStickPower = 0x141C,
+                    kMoveAngle = 0x1E24;
+constexpr float kControlFallback = 2.125f;   // the B type's control in Dante's jump table
+}
+void __fastcall flipped_air(void* pl, void*) {
+    using namespace air_flip;
+    int& phase = at<int>(pl, pf::kPhase);
+    if (phase == 0) {
+        clear_speed(pl);
+        api->players->set_motion(pl, kMotion, 5, 3.0f, 0.0f, 1.0f);
+        set_jump_stat(pl, false);
+        const float back_angle = at<float>(pl, pf::kRotTarget) + 3.14159265f;
+        at<float>(pl, pf::kJumpAng) = back_angle;
+        at<int>(pl, kJumpType) = kJumpTypeBack;
+        at<int>(pl, kJumpMode) = 0;
+        at<float>(pl, pf::kVelY) = kSpeedY;
+        at<float>(pl, pf::kAccY) = kAddY;
+        at<float>(pl, pf::kMoveVel) = kSpeedXZ;
+        at<float>(pl, pf::kMoveAcc) = kAddXZ;
+        api->players->calc_speed_xz(pl, back_angle);
+        ++phase;
+        return;
+    }
+    if (phase != 1) return;
+    if (at<float>(pl, pf::kVelY) <= 0.0f && api->players->is_land(pl)) {
+        api->players->set_action_land(pl);
+        return;
+    }
+    if (at<uint32_t>(pl, kStickPower) != 0) {
+        const uint8_t* table = at<const uint8_t*>(pl, kJumpData);
+        const int type = at<int>(pl, kJumpType), mode = at<int>(pl, kJumpMode);
+        const float control = table && type >= 0 && type < 5 && mode >= 0
+                                  ? *reinterpret_cast<const float*>(table + 36 * (type + 5 * mode) + 32)
+                                  : kControlFallback;
+        const float move_angle = at<float>(pl, kMoveAngle), step = control * delta(pl);
+        at<float>(pl, pf::kPos) += std::sin(move_angle) * step;
+        at<float>(pl, pf::kPos + 8) += std::cos(move_angle) * step;
+    }
+    api->players->calc_speed_xz(pl, at<float>(pl, pf::kJumpAng));
+}
+
 
 void __fastcall move_player_before(void* pl, void*) {
     using Fn = void(__fastcall*)(void*, void*);
@@ -421,7 +473,7 @@ extern const dmc4_player_slot kSlots[] = {
     {109, reinterpret_cast<void*>(&init_jump_begin_slot)}, {146, reinterpret_cast<void*>(&move_player_before)},
     {147, reinterpret_cast<void*>(&before_action)},   {150, reinterpret_cast<void*>(&jump_begin)},
     {153, reinterpret_cast<void*>(&move_action_lower)},
-    {160, reinterpret_cast<void*>(&taunt)},           {164, reinterpret_cast<void*>(&flipped)},
+    {160, reinterpret_cast<void*>(&taunt)},           {164, reinterpret_cast<void*>(&flipped)}, {165, reinterpret_cast<void*>(&flipped_air)},
     {166, reinterpret_cast<void*>(&flip)},
 };
 

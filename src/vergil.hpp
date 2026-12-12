@@ -527,6 +527,7 @@ bool __fastcall before_action(void* pl, void*);
 void __fastcall taunt(void* pl, void*);
 void flip_step(void* pl, int motion, float footwork_interp);
 void __fastcall flipped(void* pl, void*);
+void __fastcall flipped_air(void* pl, void*);
 void __fastcall flip(void* pl, void*);
 // ---- weapons.cpp (V5.1) ----
 namespace wp {   // SE uPlWeapon::ID
