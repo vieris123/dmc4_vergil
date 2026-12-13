@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DMC5's Starfall bounce, its fall (pl0800_BW_Starfall_Reflection_End, pl030_dmc5.lmt block 5, 31 frames): from
+     vergil_dmc5_starfall_reflect. The clip's own travel is off: he falls with this gravity while the plugin keeps him
+     following the enemy across. Air cancels open from frame 10 (C_GUN, the swords and tricks, all through: a cancel command closes what it doesn't name); then the air transition, or the landing. -->
+<move name="vergil_dmc5_starfall_reflect_end" character="vergil" id="0x8D" version="2">
+  <lmt path="motion\pl030\pl030_dmc5" coat="motion\pl030_03\pl030_03_dmc5"/>
+  <stage name="fall" block="5" ctn="0:10" attr="null_trans_off" interp="2" land="none">
+    <status frame="0" value="jump"/>
+    <gravity frame="0" value="-0.6"/>
+    <cancel frame="0" kind="open" categories="C_GUN"/>
+    <cancel frame="6" kind="buffer" categories="C_NORM0 C_COMMAND C_JUMP C_ALL"/>
+    <cancel frame="6" kind="open" categories="C_GUN"/>
+    <cancel frame="10" kind="open" categories="C_NORM0 C_COMMAND C_JUMP C_ALL C_GUN"/>
+    <next on="landing" to="exit"/>
+    <next on="motion_end" to="exit"/>
+  </stage>
+</move>

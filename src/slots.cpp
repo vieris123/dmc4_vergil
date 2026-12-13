@@ -218,6 +218,8 @@ void __fastcall move_player_before(void* pl, void*) {
         ds_charge_fx_update(pl, fields);
         ss_update(pl, fields);
         turn_grace_update(pl, fields);
+        fe_combo_b_steer(pl);
+        starfall_reflect_update(pl, fields);
         bw_damage_update(pl, fields);
         bw_uv_update(pl, fields);
         motion_effects_update(pl, fields);

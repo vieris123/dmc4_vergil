@@ -31,6 +31,14 @@ float back_yaw(void* pl) { return rad_clamp(at<float>(pl, pf::kRotNow) + 3.14159
 void open_cancels(void* pl) {
     at<uint8_t>(pl, pf::kCancelGate) = 1;
 }
+// every way out at once: attacks (C_NORM0, C_COMMAND), jump, taunt, guns, movement (C_ALL) open (mStat 2), as a
+// motion's .ctn would open them at its recovery (the coded moves' landings, ours)
+void open_all_cancels(void* pl) {
+    open_cancels(pl);
+    constexpr int kOpen = 2, kCancelSize = 0x2C;
+    for (const int window : {0, 3, 4, 5, 6, 7})   // C_NORM0, C_COMMAND, C_JUMP, C_CHOUHATSU, C_GUN, C_ALL
+        at<int>(pl, pf::kMotCncl + window * kCancelSize + 4) = kOpen;
+}
 
 // uPlayer::setJumpStat / setLandStat (inlined in DX9): the ground snap (mActLimit bit 0) and stand / jump (mActStat 1 / 2)
 void set_jump_stat(void* pl, bool set_ang) {

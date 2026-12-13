@@ -16,12 +16,15 @@ constexpr int kEfl39Count = (int)(sizeof kEfl39 / sizeof kEfl39[0]);
 constexpr uint32_t kFxGroup = 0x80000001u;
 // the group a player's effect plays: `group` (0 = the base variant), its DT variant while his DT effects are on (SE: the
 // form shown, mDevilType, or mDevilEffectFix): bits 0-28 move 3 up, the costume bits 29-31 stay
+static uint32_t dt_shifted(uint32_t group) { return ((group & 0x1FFFFFFFu) << 3 & 0x1FFFFFFFu) | (group & 0xE0000000u); }
 uint32_t fx_group(void* pl, uint32_t group) {
     if (!group) group = kFxGroup;
     const VergilFields* fields = pl ? fields_of(pl) : nullptr;
     if (!fields || !(fields->dt_type || fields->dt_effect_fix)) return group;
-    return ((group & 0x1FFFFFFFu) << 3 & 0x1FFFFFFFu) | (group & 0xE0000000u);
+    return dt_shifted(group);
 }
+// the base variant's DT group, in either form (effects SE only plays in Devil Trigger)
+uint32_t dt_fx_group() { return dt_shifted(kFxGroup); }
 
 namespace {
 constexpr uint32_t kAllMasks = 0xFFFFFFFFu;     // a group / material mask taking every record
@@ -69,6 +72,10 @@ void player_fx_reg(void* pl, int index, int id, bool ground, uint32_t group) {
     spawn_fx(pl, path, pl, kFollowParent, fx_group(pl, group), material, id);
 }
 void player_fx_kill(void* pl, int id) { api->game->kill_effect(pl, id); }
+// an .efl by path following him as player_fx_reg's, registered under id (the Starfall bounce's upturned dive glow)
+void* player_fx_path(void* pl, const char* path, int id) {
+    return spawn_fx(pl, path, pl, kFollowParent, fx_group(pl, 0), kAllMasks, id);
+}
 // one placed (SE setEffectStayQuat), registered on him under id (erased with id's kill)
 void player_fx_stay(void* pl, int index, const float* pos3, const float* quat4, int id, uint32_t group) {
     const char* path = efl39(index);
@@ -138,7 +145,8 @@ static void quat_mul(const float first[4], const float second[4], float out[4]) 
 // rMotionEffect's target codes: 0x0A / 0x0B the held short weapon (here the Yamato), 0x14 / 0x15 the long weapon (the
 // summoned swords: no model, skipped); anything else = him
 constexpr uint8_t kTargetShortFirst = 0x0A, kTargetShortLast = 0x0B, kTargetLongFirst = 0x14, kTargetLongLast = 0x15;
-static void* mef_spawn(void* pl, const MefElement& element, uint32_t& seed) {
+static void* mef_spawn(void* pl, const MefElement& element, uint32_t& seed, bool dt_variant = false) {
+    const uint32_t group = dt_variant ? dt_fx_group() : fx_group(pl, 0);
     void* target = pl;
     if (element.target >= kTargetShortFirst && element.target <= kTargetShortLast) target = api->players->own_weapon_model(pl, 0);
     else if (element.target >= kTargetLongFirst && element.target <= kTargetLongLast) return nullptr;
@@ -149,7 +157,7 @@ static void* mef_spawn(void* pl, const MefElement& element, uint32_t& seed) {
     float turn[4];
     euler_quat(degrees, turn);
     const uint32_t material = element.material ? api->game->ground_material(pl) : kAllMasks;
-    if (element.konst) return api->game->effect_joint(element.path, target, element.bone, element.ofs, turn, fx_group(pl, 0), material);
+    if (element.konst) return api->game->effect_joint(element.path, target, element.bone, element.ofs, turn, group, material);
     // placed: the target's position, the offset turned by his yaw (on the ground: no height offset)
     const float yaw = at<float>(pl, pf::kRotNow);
     const float offset[3] = {element.ofs[0], element.ground ? 0.0f : element.ofs[1], element.ofs[2]};
@@ -158,30 +166,48 @@ static void* mef_spawn(void* pl, const MefElement& element, uint32_t& seed) {
     const float yaw_turn[4] = {0.0f, std::sin(yaw * 0.5f), 0.0f, std::cos(yaw * 0.5f)};
     float rotation[4];
     quat_mul(yaw_turn, turn, rotation);
-    return api->game->effect(element.path, pl, kEffectLine, fx_group(pl, 0), material, 1, position, rotation);
+    return api->game->effect(element.path, pl, kEffectLine, group, material, 1, position, rotation);
 }
 
 // combo C's mash loop (motion 0x10D) spawns its slashes (element 300, ec130_03v0, following him) at frames 0, 12 and
 // 24 of every loop, each playing out its own life: they went on well after the mash stopped. Ours (the user,
 // 2026-12-14: "it should stop when the mashing stops"): registered under kFxBarrage and faded when the motion ends
 constexpr uint32_t kBarrageMotion = 0x10D;
+// DT Lunar Phase's finisher (0x356): SE plays it in Devil Trigger only, so its rise effects (ec130_14v4 / 14x6) have DT
+// groups only. Ours, it is Rising Sun in either form (beowulf.cpp): its effects play their DT variant whatever his form
+// ("I see no effects", the user 2026-12-14, in human form)
+constexpr uint32_t kRisingSunMotion = 0x356;
 constexpr uint16_t kBarrageWork = 300;
+
+// one motion-effect element by its work value, as a motion would spawn it (the Starfall bounce borrows the trick's trail)
+void motion_effect(void* pl, uint16_t work) {
+    const MefElement* element = mef_element(work);
+    if (!element) return;
+    uint32_t seed = seed_for(pl, work);
+    mef_spawn(pl, *element, seed);
+}
 
 void motion_effects_update(void* pl, VergilFields* fields) {
     const uint32_t motion = dmc5_motion_key(pl);   // the DMC5 moves by attack id (dmc5.cpp), every other by motion
     const float now = frame(pl);
     const bool fresh = motion != fields->fx_motion || now < fields->fx_frame;   // a new motion, or it started over
     if (fields->fx_motion == kBarrageMotion && motion != kBarrageMotion) player_fx_end(pl, kFxBarrage);
-    const float since = fresh ? -1.0f : fields->fx_frame;
+    // a fresh motion fires the triggers from about its first frame on, not every one before it: a motion requested partway
+    // in skips the effects of the part it left out (Rising Sun plays DT Lunar Phase's finisher from frame 36, and the
+    // skipped kicks' effects, frames 18 / 22 / 34, all burst on its first tick: "rising sun effects are off", the user
+    // 2026-12-14). kFreshLookback frames back covers a motion already a tick or two in when this first sees it
+    constexpr float kFreshLookback = 2.0f;
+    const float since = fresh ? now - kFreshLookback : fields->fx_frame;
     fields->fx_motion = (uint16_t)motion;
     fields->fx_frame = now;
     uint32_t seed = seed_for(pl, motion);
+    const bool dt_variant = motion == kRisingSunMotion;
     for (const FxTrigger& trigger : kFxTriggers) {
         if (trigger.motion != motion) continue;
         if ((float)trigger.frame <= since || (float)trigger.frame > now) continue;
         const MefElement* element = mef_element(trigger.work);
         if (!element) continue;
-        void* effect = mef_spawn(pl, *element, seed);
+        void* effect = mef_spawn(pl, *element, seed, dt_variant);
         if (effect && element->work == kBarrageWork) api->game->register_effect(effect, pl, kEraseReset, kFxBarrage);
     }
     for (int index = 0; index < kDmc5FxCount; ++index) {

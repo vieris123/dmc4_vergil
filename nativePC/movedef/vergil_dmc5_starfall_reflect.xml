@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DMC5's Starfall bounce (pl0800_BW_Starfall_Reflection_Start, pl030_dmc5.lmt block 4, 31 frames, from its take-off at 21):
+     melee held as Starfall's landing kick hits an enemy (beowulf.cpp starfall_tick hands off here; ours, the user
+     2026-12-14). The clip's own travel is off: the plugin (beowulf.cpp starfall_reflect_update) flies him after the
+     enemy the kick knocked away, toward a point over it, holding the kick's pose (frame 25, motion speed 0: a new motion request would reset the
+     cancel windows) while he chases; C_GUN (swords, tricks) open throughout. Airborne from its first frame (enemy step works as in any air attack). Then the fall (hand-off 0x8D, Reflection_End). -->
+<move name="vergil_dmc5_starfall_reflect" character="vergil" id="0x8C" version="2">
+  <lmt path="motion\pl030\pl030_dmc5" coat="motion\pl030_03\pl030_03_dmc5"/>
+  <stage name="bounce" block="4" ctn="0:10" attr="null_trans_off" interp="2" start="21" stop="true" land="none">
+    <status frame="21" value="jump"/>
+    <gravity frame="0" value="0"/>
+    <cancel frame="0" kind="open" categories="C_GUN"/>
+    <next on="motion_end" to="move:vergil_dmc5_starfall_reflect_end"/>
+  </stage>
+</move>

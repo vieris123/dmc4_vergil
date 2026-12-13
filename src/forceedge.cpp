@@ -390,3 +390,14 @@ void register_force_edge() {
     api->players->add_move(self, character, fe::kIdStingerAir, &stinger_air_tick);
     api->players->add_move(self, character, fe::kIdStingerAirDt, &stinger_air_tick);
 }
+
+// SE moveAtck_FE_B_Combo_1's loop phase calls setLockOnTargetAngle(1, 0, 0, 0, 0.1, 0) every tick: the spin turns toward
+// the lock-on target, or the stick without one, 0.1 rad a tick. The MoveDef file turns only at its start (lockon_turn),
+// so the spin couldn't be steered (the user, 2026-12-14: "SE lets you steer it")
+constexpr float kComboBLoopTurn = 0.1f;
+void fe_combo_b_steer(void* pl) {
+    if (!in_action(pl, kActAttack) || at<uint32_t>(pl, pf::kAtckId) != fe::kIdComboBLoop) return;
+    float yaw;
+    if (held_lockon_yaw(pl, &yaw)) rotate_request(pl, yaw, kComboBLoopTurn);
+    else if (at<uint8_t>(pl, pf::kStickLevel)) rotate_request(pl, at<float>(pl, pf::kStickYaw), kComboBLoopTurn);
+}

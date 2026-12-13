@@ -38,9 +38,14 @@ constexpr int kSoundKickLoop1 = 0x7F, kSoundKickLoop2 = 0x82;     // ... kicks (
 
 // rows (SE atckDefTbl 0x1242AF8 rows 17-30, verbatim; weapon 0xB): attr, id, level, command kind, command, weapon,
 // style, etc, as (1 ground, 2 air), cancel words. Kick 13 = style held + melee (command 81), Lunar Phase = lock-on +
-// forward + melee (3), Rising Sun = lock-on + back + melee (4); the combo by the attack before (0x2X000002 = after X)
+// forward + melee (3), Beast Uppercut (kIdRisingSun, a misnomer: SE's MagmaDrive, charging into Rising / Divine Dragon)
+// = lock-on + back + melee (4); the combo by the attack before (0x2X000002 = after X)
 const uint32_t kRows[][14] = {
     {2, bw::kIdKick13, 7, 1, 0x51, 0xB, 0xFFFFFFFF, 0, 1, 0x03000001, 0, 0, 0, 0},
+    // Rising Sun (ours: lock-on + back, forward + melee, cmd 0x52 CMD_LOCK_BF_LEVER_SHORT, Calibur's), before Lunar
+    // Phase: the game takes the first row that matches, and back, forward + melee also passes lock-on + forward + melee
+    {2, bw::kIdRisingSunKick, 7, 1, 0x52, 0xB, 0xFFFFFFFF, 0, 1, 0x03000001, 0, 0, 0, 0},
+    {0, bw::kIdRisingSunKick, 3, 1, 0x52, 0xB, 0xFFFFFFFF, 0, 2, 1, 0, 0, 0, 0x07000005},
     {0, bw::kIdLunarAirDt, 3, 1, 3, 0xB, 0xFFFFFFFF, 1, 2, 1, 0, 0, 0, 0x07000005},
     {2, bw::kIdLunarDt, 7, 1, 3, 0xB, 0xFFFFFFFF, 1, 1, 0x03000001, 0, 0, 0, 0},
     {2, bw::kIdLunar, 7, 1, 3, 0xB, 0xFFFFFFFF, 0, 1, 0x03000001, 0, 0, 0, 0},
@@ -289,6 +294,47 @@ void straight_tick(void* player, uint32_t) {
 constexpr float kStarfallSpeed = 45.0f, kStarfallAngle = 45.0f, kStarfallDiveFrame = 20.0f;
 constexpr float kStarfallMinAngle = 40.0f, kStarfallMaxAngle = 65.0f;
 constexpr float kRadToDeg = 57.2957795f, kDegToRad = 0.0174532925f;
+// ours (the user, 2026-12-14: "lunar phase, starfall ... need shorter recovery"): frames of a landing (Starfall's
+// 0x30D, 48 frames, its kick hitting 11-17; Lunar Phase's 0x35A, 56, and DT 0x308, 47) after which every cancel is open
+constexpr float kStarfallRecovery = 20.0f, kLunarRecovery = 14.0f;
+// ours (the user, 2026-12-14: DMC5's Starfall follow-up, "triggered by holding melee on landing (as in landing on the
+// ground) and hitting the enemy", "keep it in human form too"): melee held as the landing kick hits an enemy bounces
+// him off it: DMC5's Starfall Reflection, the MoveDef hand-offs vergil_dmc5_starfall_reflect (0x8C, from the clip's
+// take-off frame, its own travel off) and its fall (0x8D). starfall_reflect_update: like DMC5's, one straight line that
+// meets the enemy's path ("no need to follow the trajectory absolutely, do a straight line that intersects with the
+// enemy's path"): its velocity from its first two ticks, the point kReflectLead ticks ahead along its knock,
+// reached at a constant speed with the kick's pose held (kReflectHoldFrame: a loop of the kick frames jittered); then the
+// clip plays on into the fall. Its hit: a shell following him with pl030Shl group 0 (a 100 cm sphere) and entry
+// kReflectAtk (tools/patch_atk.py: Starfall's landing hit, a normal reaction) for the flight
+constexpr uint32_t kStarfallReflect = 0x8C, kStarfallReflectFall = 0x8D;
+constexpr float kReflectAbove = 40.0f;       // cm over the enemy's lead point he aims at: the line climbs as DMC5's bounce
+                                             // (at its feet he flew flat past a heavy enemy; 120 was too high for Lunar
+                                             // Phase / Rising Sun to follow up, the user 2026-12-14)
+constexpr float kReflectLead = 4.0f;         // ticks of its knock the aim leads it by (longer projections overshot: the
+                                             // knock's arc falls back sooner and can turn round)
+constexpr float kReflectSpeed = 34.0f;       // cm a tick along his line (the user: "a tad faster" than 22, then 27 failed
+                                             // to catch Frost, the fastest knock-away there is)
+constexpr int kReflectFlightTicks = 26;      // ticks of the flight at most: it ends at the enemy (kReflectArrive, or once he
+                                             // is past it): "the bounce progresses past the enemy, we can cancel it otherwise
+                                             // with jump cancel" (the user, 2026-12-14: enemy step, as in any air attack)
+constexpr float kReflectArrive = 60.0f;      // cm from the point over the enemy that ends the flight
+// the bounce's flight wears Starfall's dive glow (its white streaks, blur and haze) pitched from the dive's down-forward
+// to up-forward: ec130_13v0_up, made by tools/make_bounce_trail.py (its hip records turned; the user, 2026-12-14:
+// "reuse the starfall trail ? just angle it upwards", "I mean the white glow"; turning the whole effect on his root hid it)
+constexpr const char* kReflectTrailPath = "effect\\efl\\pl030\\ec130_13v0_up";
+constexpr float kReflectFallGravity = -0.8f; // the fall's (0x8D), cm a tick added a tick
+constexpr float kReflectMaxFall = 25.0f;     // cm a tick
+constexpr float kReflectTrack = 0.2f;        // share of the way his line turns toward the enemy's lead point a tick (some
+                                             // tracking: the user, "don't overfit on scarecrow's path")
+constexpr float kReflectHoldFrame = 25.0f;   // the clip's kick pose
+constexpr int kReflectColGroup = 0, kReflectAtk = 18;
+constexpr int kReflectStartup = 1;           // ticks on the floor before the take-off: one, to read the enemy's knock
+constexpr int kReflectHitDelay = 6;          // flight ticks before the first hit (the user: "delay the hitbox start" so the
+                                             // enemy gets some air time)
+constexpr int kReflectHitInterval = 4;      // ticks between its hits (each a new group: the user, "should do a multi hit")
+constexpr float kReflectShellHeight = 80.0f; // the hit's centre over his feet
+constexpr uint16_t kReflectLetGo = 0xFFFF;   // reflect_ticks once the held pose plays on
+int g_reflect_cls = -1;
 
 void starfall_tick(void* player, uint32_t) {
     VergilFields* fields = fields_of(player);
@@ -300,6 +346,7 @@ void starfall_tick(void* player, uint32_t) {
     case 0:
         fields->bw_just = 0;
         fields->bw_charging = 0;
+        fields->bw_hit = 0;
         set_jump_stat(player, false);
         play(player, 0x30C, 4, 3.0f);
         player_fx_reg(player, kFxListDiveGlow, kFxBeowulfGlow);
@@ -336,12 +383,19 @@ void starfall_tick(void* player, uint32_t) {
         clear_speed(player);
         at<float>(player, pf::kMoveVel) = 0.0f;
         player_fx_kill(player, kFxBeowulfGlow);                 // SE killEffectId(12) on landing
+        fields->bw_hit = 0;                                      // the landing kick's own hits from here
         play(player, 0x30D, 4, 3.0f);
         player_fx_reg(player, kFxListDiveLand, -1, true);
         phase = 3;
         break;
     case 3:
         snap(player);
+        if (fields->bw_hit && melee_held(player)) {   // the bounce
+            fields->reflect_target = alive_enemy(fields->last_hit[0]) ? fields->last_hit[0] : nullptr;
+            api->players->set_action_atck(player, kStarfallReflect);
+            return;
+        }
+        if (frame(player) >= kStarfallRecovery) open_all_cancels(player);
         if (motion_end(player)) {
             footwork(player);
             return;
@@ -361,7 +415,7 @@ constexpr float kLunarDtRiseFrame = 51.0f, kLunarDtSpeedY = 12.0f, kLunarDtGravi
 void lunar_tick(void* player, uint32_t id) {
     VergilFields* fields = fields_of(player);
     if (!fields) return;
-    const bool devil = id == bw::kIdLunarDt;
+    (void)id;   // the DT one (47) plays as the plain one now
     int& phase = at<int>(player, pf::kPhase);
     begin_tick(player, fields);
     se_speed(player, fields);
@@ -402,14 +456,10 @@ void lunar_tick(void* player, uint32_t id) {
         acc_y(player) = 0.0f;
         face_target(player);
         fields->bw_hit = 0;
-        if (devil) {
-            se_turn(player);
-            play(player, 0x356, 4, 3.0f);
-            phase = 4;
-        } else {
-            play(player, 0x354, 4, 3.0f);
-            phase = 3;
-        }
+        // ours (the user, 2026-12-14: "can take it off DT lunar phase too"): the DT one finishes as the plain one; SE's DT
+        // finisher (0x356, up at frame 51: phases 4 / 5) is Rising Sun's job now (lock-on + back, forward)
+        play(player, 0x354, 4, 3.0f);
+        phase = 3;
         break;
     case 3: {
         const bool in_free0 = window_crossed(player, fields, kSeFree0) != nullptr;
@@ -454,6 +504,7 @@ void lunar_tick(void* player, uint32_t id) {
         break;
     case 10:
         snap(player);
+        if (frame(player) >= kLunarRecovery) open_all_cancels(player);
         if (motion_end(player)) {
             footwork(player);
             return;
@@ -466,6 +517,10 @@ void lunar_tick(void* player, uint32_t id) {
 // ---- Lunar Phase in the air (45, DT 46; moveAtckBeowulfGeturinkaykuAir 0x4D3BE0): hangs through count + 1 rolls (DT
 // four), the finish, the air move's fall ----
 constexpr float kLunarAirGravity = -0.8f, kLunarAirGravityFrame = 18.0f;   // GRKAIR_Gravity, from frame 18 or free0
+// ours (the user, 2026-12-14: "aerial lunar phase needs shorter recovery still, firing rising sun off it is a bit
+// awkward"): every way out of the finisher (0x360, ~21 frames) from this frame, early in SE's slow-down (speed 0.1 at
+// frames 17-20, ~40 ticks holding its last kick), not at the motion's end
+constexpr float kLunarAirRecovery = 18.0f;
 
 void lunar_air_tick(void* player, uint32_t id) {
     VergilFields* fields = fields_of(player);
@@ -507,6 +562,7 @@ void lunar_air_tick(void* player, uint32_t id) {
         break;
     case 3:
         if (frame(player) >= kLunarAirGravityFrame || window_crossed(player, fields, kSeFree0)) acc_y(player) = kLunarAirGravity;
+        if (frame(player) >= kLunarAirRecovery) open_all_cancels(player);
         if (fields->bw_hit && !fields->bw_hitfx) {
             player_fx(player, kFxListLunarHit);
             fields->bw_hitfx = 1;
@@ -565,6 +621,9 @@ void rising_dragon_tick(void* player, uint32_t) {
 
 // ---- Divine Dragon (51, max 52; moveAtckBeowulfDivineDragon 0x4D3780): a hop (vy 19.6, -1.6), the landing, the big
 // jump (vy 37.7, -1.7); turns toward the target throughout. bw_free: the hop's 1-frame air pose has played ----
+// ours (the user, 2026-12-14: Beast Uppercut level 2 / 3 "needs shorter recovery", Rising Sun off it awkward): every
+// way out once the big jump's rise slows below this (cm a tick, near its top, ~17 ticks up), not at the motion's end
+constexpr float kDivineRecoverySpeedY = 8.0f;
 void divine_dragon_tick(void* player, uint32_t id) {
     VergilFields* fields = fields_of(player);
     if (!fields) return;
@@ -625,12 +684,77 @@ void divine_dragon_tick(void* player, uint32_t id) {
         phase = 6;
         break;
     case 6:
+        if (vel_y(player) <= kDivineRecoverySpeedY) open_all_cancels(player);
         if (landed(player)) {
             api->players->set_action_land(player);
             return;
         }
         if (motion_end(player)) {
             fall_after_move(player, vel_y(player));
+            return;
+        }
+        break;
+    }
+    end_tick(player, fields);
+}
+
+// ---- Rising Sun (92, ours): DT Lunar Phase's finisher (0x356: the double kick, up at frame 51), on its own input, from
+// the ground or the air (hanging until the rise). Its hits are the motion's (BEO-DT_月輪 entries). ----
+constexpr float kRisingSunRiseFrame = 51.0f, kRisingSunSpeedY = 12.0f, kRisingSunGravity = -0.21f;   // SE's DT finisher
+// the motion from here: its first kick (frames 30-34, entry 88, a slam-down) is Lunar Phase's, left out (the user,
+// 2026-12-14: "should skip the leftover downwards kick from lunar phase"); the double kick hits at 58-62 and 78-82
+constexpr float kRisingSunStartFrame = 36.0f;   // just after that kick's hit: a wind-up before the rise (the user: "a bit of a startup")
+
+void rising_sun_kick_tick(void* player, uint32_t) {
+    VergilFields* fields = fields_of(player);
+    if (!fields) return;
+    int& phase = at<int>(player, pf::kPhase);
+    begin_tick(player, fields);
+    se_speed(player, fields);
+    switch (phase) {
+    case 0:
+        fields->bw_just = 0;
+        fields->bw_charging = 0;
+        fields->bw_hit = 0;
+        if (api->players->is_land(player)) set_land_stat(player, true);
+        else set_jump_stat(player, false);
+        clear_speed(player);
+        at<float>(player, pf::kMoveVel) = 0.0f;
+        face_target(player);
+        se_turn(player);
+        play(player, 0x356, 4, 3.0f, kRisingSunStartFrame);
+        open_cancels(player);
+        phase = 1;
+        break;
+    case 1:   // the double kick, on the floor or hanging, until the rise
+        if (at<uint32_t>(player, pf::kActStat) & 1) snap(player);
+        else {
+            vel_y(player) = 0.0f;
+            acc_y(player) = 0.0f;
+        }
+        if (frame(player) < kRisingSunRiseFrame) break;
+        se_turn(player);
+        set_jump_stat(player, false);
+        vel_y(player) = kRisingSunSpeedY;
+        acc_y(player) = kRisingSunGravity;
+        phase = 2;
+        break;
+    case 2:
+        if (landed(player)) {
+            set_land_stat(player, true);
+            clear_speed(player);
+            play(player, 0x308, 4, 3.0f);
+            phase = 3;
+        } else if (motion_end(player)) {
+            fall_after_move(player, 0.0f);
+            return;
+        }
+        break;
+    case 3:
+        snap(player);
+        if (frame(player) >= kLunarRecovery) open_all_cancels(player);
+        if (motion_end(player)) {
+            footwork(player);
             return;
         }
         break;
@@ -725,12 +849,23 @@ void kick13_tick(void* player, uint32_t) {
 // the rows to the front of his table: add_move_row puts each in front of the ones before, so they go in backwards and
 // end up in SE's order (Kick 13 and the commands before the combo, DT before plain, Whirlwind before Left Straight); the
 // ticks for every id, the hand-offs (50-52) included
+struct ReflectShell {   // the bounce's hit shell: no state of its own
+    uint32_t unused;
+};
+void reflect_shell_update(dmc4_shell shell, void*, float);
 void register_beowulf() {
+    dmc4_shell_class reflect = {};
+    reflect.size = sizeof reflect;
+    reflect.name = "StarfallReflect";
+    reflect.fields_size = sizeof(ReflectShell);
+    reflect.update = reflect_shell_update;
+    g_reflect_cls = api->shells->register_class(self, &reflect);
     for (int index = (int)(sizeof kRows / sizeof kRows[0]) - 1; index >= 0; --index)
         api->players->add_move_row(self, character, kRows[index]);
     for (const Hit& hit : kHits) api->players->add_move(self, character, hit.id, &hit_tick);
     api->players->add_move(self, character, bw::kIdStraight, &straight_tick);
     api->players->add_move(self, character, bw::kIdKick13, &kick13_tick);
+    api->players->add_move(self, character, bw::kIdRisingSunKick, &rising_sun_kick_tick);
     api->players->add_move(self, character, bw::kIdStarfall, &starfall_tick);
     api->players->add_move(self, character, bw::kIdLunar, &lunar_tick);
     api->players->add_move(self, character, bw::kIdLunarDt, &lunar_tick);
@@ -936,8 +1071,10 @@ void bw_uv_update(void* player, VergilFields* fields) {
     case bw::kIdLeftStraight: first_slot = 0; driven = fields->bw_charging != 0; break;
     case bw::kIdRightBody: case bw::kIdStraight: case bw::kIdRisingSun: first_slot = 2; driven = fields->bw_charging != 0; break;
     case bw::kIdHyakuretsu: case bw::kIdWhirlwind: first_slot = 1; driven = fields->bw_charging != 0; break;
-    case bw::kIdStarfall: first_slot = 3; driven = true; break;
+    // ours: the Starfall bounce glows as Starfall (the user's "white glow"), Rising Sun as the Lunar Phase it comes from
+    case bw::kIdStarfall: case kStarfallReflect: first_slot = 3; driven = true; break;
     case bw::kIdKick13: case bw::kIdLunar: case bw::kIdLunarAir: case bw::kIdLunarDt: case bw::kIdLunarAirDt:
+    case bw::kIdRisingSunKick:
         first_slot = 3; second_slot = 1; driven = true; break;
     default: break;
     }
@@ -959,4 +1096,129 @@ void bw_uv_update(void* player, VergilFields* fields) {
     // by index: Pandora / Lucifer match the material's id byte (+6), which his converted body leaves 0 on every
     // material (checked in the game 2026-12-06)
     for (int slot = 0; slot < 4; ++slot) api->game->set_material_scroll(player, kGlowMaterials[slot], fields->bw_uv[slot]);
+}
+
+// the bounce's hit: follows him (one tick behind: shells update after him), ends when the bounce does
+void reflect_shell_update(dmc4_shell shell, void*, float) {
+    void* owner = api->shells->owner(shell);
+    if (!owner || at<uint32_t>(owner, pf::kAtckId) != kStarfallReflect || !in_action(owner, kActAttack)) {
+        api->shells->end(shell);
+        return;
+    }
+    const float* position = unit_pos(owner);
+    const float centre[3] = {position[0], position[1] + kReflectShellHeight, position[2]};
+    api->shells->set_pos(shell, centre);
+}
+
+// every tick (slots.cpp): the bounce's straight line with some tracking and the held kick pose, its hits (from
+// kReflectHitDelay ticks in)
+void starfall_reflect_update(void* player, VergilFields* fields) {
+    const uint32_t atck = at<uint32_t>(player, pf::kAtckId);
+    if (in_action(player, kActAttack) && atck == kStarfallReflectFall) {   // the fall: its gravity on his vertical speed (the
+        vel_y(player) += kReflectFallGravity;                              // stage's <gravity> and acc_y left him hanging)
+        if (vel_y(player) < -kReflectMaxFall) vel_y(player) = -kReflectMaxFall;
+        acc_y(player) = 0.0f;
+        if (fields->reflect_ticks) {   // the glow's fade (from the arrival) gone before the fall's pose: "should end the
+            player_fx_kill(player, kFxBeowulfGlow);   // effect before he assumes the fall anim" (the user 2026-12-14)
+            fields->reflect_ticks = 0;
+        }
+        return;
+    }
+    if (!in_action(player, kActAttack) || atck != kStarfallReflect) {
+        if (atck != kStarfallReflectFall || !in_action(player, kActAttack)) {
+            fields->reflect_target = nullptr;
+            fields->reflect_ticks = 0;
+            fields->reflect_held = 0;
+            fields->reflect_shell = 0;
+        }
+        return;
+    }
+    void* target = fields->reflect_target;
+    const bool enemy_alive = alive_enemy(target);
+    const float* position = unit_pos(player);
+    const float* enemy = enemy_alive ? unit_pos(target) : position;
+    if (fields->reflect_ticks == kReflectLetGo) return;   // the clip plays on into the fall
+    const int tick = fields->reflect_ticks++;
+    if (tick < kReflectStartup) {   // on the floor: the enemy's place, for its knock next tick
+        snap(player);
+        clear_speed(player);
+        at<float>(player, pf::kMoveVel) = 0.0f;
+        for (int axis = 0; axis < 3; ++axis) fields->reflect_from[axis] = enemy[axis];
+        if (enemy_alive) face(player, api->players->target_angle(player, enemy));
+        return;
+    }
+    if (tick == kReflectStartup) {   // the take-off: the enemy's knock (from its last tick), the meeting point, his line, his hit
+        float aim[3] = {position[0], position[1] + kReflectAbove, position[2]};
+        if (enemy_alive) {
+            for (int axis = 0; axis < 3; ++axis)
+                aim[axis] = enemy[axis] + (enemy[axis] - fields->reflect_from[axis]) * kReflectLead;
+            aim[1] += kReflectAbove;
+        }
+        float distance = 0.0f;
+        for (int axis = 0; axis < 3; ++axis) distance += (aim[axis] - position[axis]) * (aim[axis] - position[axis]);
+        distance = std::sqrt(distance);
+        fields->reflect_flight = (uint8_t)kReflectFlightTicks;
+        for (int axis = 0; axis < 3; ++axis)   // toward the meeting point at kReflectSpeed, and on past it
+            fields->reflect_step[axis] = distance > 1.0f ? (aim[axis] - position[axis]) / distance * kReflectSpeed : 0.0f;
+        if (distance <= 1.0f) fields->reflect_step[1] = kReflectSpeed;
+        face(player, std::atan2(fields->reflect_step[0], fields->reflect_step[2]));
+        set_jump_stat(player, false);
+        player_fx_path(player, kReflectTrailPath, kFxBeowulfGlow);   // the trail, ended with the flight
+        if (g_reflect_cls >= 0 && !fields->reflect_shell) {
+            const float centre[3] = {position[0], position[1] + kReflectShellHeight, position[2]};
+            const dmc4_shell shell = api->shells->spawn(g_reflect_cls, player, centre, at<float>(player, pf::kRotNow));
+            if (shell) fields->reflect_shell = shell;   // its hits start kReflectHitDelay ticks into the flight
+        }
+        for (int axis = 0; axis < 3; ++axis) fields->reflect_from[axis] = enemy[axis];
+    } else if (tick - kReflectStartup <= fields->reflect_flight) {   // the flight
+        const int flown = tick - kReflectStartup;
+        if (fields->reflect_shell && flown >= kReflectHitDelay && (flown - kReflectHitDelay) % kReflectHitInterval == 0)   // the multi hit
+            api->shells->set_collision(fields->reflect_shell, kReflectColGroup, kReflectAtk, (float)kReflectHitInterval, 1);
+        // tracking: the line turns part of the way toward where the enemy leads to now, at the same speed, until he is past
+        // it (then straight on)
+        const float ahead = (enemy[0] - position[0]) * fields->reflect_step[0] + (enemy[1] + kReflectAbove - position[1]) * fields->reflect_step[1] +
+                            (enemy[2] - position[2]) * fields->reflect_step[2];
+        const float to_point[3] = {enemy[0] - position[0], enemy[1] + kReflectAbove - position[1], enemy[2] - position[2]};
+        const bool arrived = enemy_alive && (ahead <= 0.0f || to_point[0] * to_point[0] + to_point[1] * to_point[1] +
+                                                                  to_point[2] * to_point[2] < kReflectArrive * kReflectArrive);
+        if (arrived) fields->reflect_flight = (uint8_t)(tick - kReflectStartup);   // there: the next tick plays on into the fall
+        else if (enemy_alive) {
+            float wanted[3], wanted_length = 0.0f, speed = 0.0f;
+            for (int axis = 0; axis < 3; ++axis) {
+                const float lead = enemy[axis] + (enemy[axis] - fields->reflect_from[axis]) * kReflectLead;
+                fields->reflect_from[axis] = enemy[axis];
+                wanted[axis] = lead + (axis == 1 ? kReflectAbove : 0.0f) - position[axis];
+                wanted_length += wanted[axis] * wanted[axis];
+                speed += fields->reflect_step[axis] * fields->reflect_step[axis];
+            }
+            wanted_length = std::sqrt(wanted_length);
+            speed = std::sqrt(speed);
+            if (wanted_length > 1.0f && speed > 0.0f) {
+                float turned[3], turned_length = 0.0f;
+                for (int axis = 0; axis < 3; ++axis) {
+                    turned[axis] = fields->reflect_step[axis] + (wanted[axis] / wanted_length * speed - fields->reflect_step[axis]) * kReflectTrack;
+                    turned_length += turned[axis] * turned[axis];
+                }
+                turned_length = std::sqrt(turned_length);
+                if (turned_length > 0.0f)
+                    for (int axis = 0; axis < 3; ++axis) fields->reflect_step[axis] = turned[axis] / turned_length * speed;
+                face(player, std::atan2(fields->reflect_step[0], fields->reflect_step[2]));
+            }
+        }
+        if (frame(player) >= kReflectHoldFrame && !fields->reflect_held) {   // the kick's pose held over the flight
+            api->players->set_motion_speed(player, 0.0f);   // in place: a new request reset the cancel windows
+            fields->reflect_held = 1;
+        }
+    } else {   // there: on into the fall, from no climb
+        player_fx_end(player, kFxBeowulfGlow);
+        api->players->set_motion_speed(player, 1.0f);
+        fields->reflect_ticks = kReflectLetGo;
+        for (float& step : fields->reflect_step) step = 0.0f;
+    }
+    // the line: across through the move speed along his facing, up through the vertical speed
+    const float across = std::sqrt(fields->reflect_step[0] * fields->reflect_step[0] + fields->reflect_step[2] * fields->reflect_step[2]);
+    at<float>(player, pf::kMoveVel) = across;
+    api->players->calc_speed_xz(player, at<float>(player, pf::kRotNow));
+    vel_y(player) = fields->reflect_step[1];
+    acc_y(player) = 0.0f;
 }

@@ -160,7 +160,15 @@ struct VergilFields {
     uint16_t dodge_count;        // perfect dodges (dodge.cpp): the Concentration stand-in, read by nothing yet
     uint8_t od_pad[2];
     uint32_t ticks;              // his ticks since he was made (slots.cpp): seed_for's clock, rewound with him
-    uint8_t tick_pad[12];
+    void* reflect_target;        // Starfall's bounce: the enemy its landing kick hit, followed (beowulf.cpp)
+    uint16_t reflect_ticks;      // ... its ticks so far (0xFFFF: the held pose let go)
+    uint8_t reflect_held;        // ... its kick pose is held
+    uint8_t tick_pad[5];
+    float reflect_from[3];       // ... the enemy's position its first tick (its velocity from the second)
+    float reflect_step[3];       // ... his straight line: cm a tick
+    uint32_t reflect_shell;      // ... its hit (a shell following him), 0 = none
+    uint8_t reflect_flight;      // ... ticks of his line
+    uint8_t reflect_pad[3];
 };
 static_assert(sizeof(VergilFields) % 16 == 0, "keep the size a multiple of 16");
 
@@ -502,6 +510,7 @@ float& vel_y(void* player);
 float& acc_y(void* player);
 bool landed(void* player);
 bool in_action(void* player, int action);
+void open_all_cancels(void* pl);
 void play(void* player, int motion, uint32_t attr, float interp, float start = 0.0f, float speed = 1.0f);
 void fall_after_move(void* player, float speed_y);
 void footwork_or_fall(void* player, float interp);
@@ -656,6 +665,7 @@ void register_weapons();
 namespace fe {
 constexpr uint32_t kIdFirst = 53, kIdLast = 76;   // his Force Edge attacks (SE's ids, MoveDef rows and coded moves)
 constexpr uint32_t kIdComboA1 = 53, kIdComboA3 = 55, kIdComboB1 = 56;
+constexpr uint32_t kIdComboBLoop = 57;   // SE moveAtck_FE_B_Combo_1: the mashed spin (MoveDef move 57)
 constexpr uint32_t kIdHelm = 60, kIdHighTime = 61, kIdHighTimeJump = 62, kIdRoundTrip = 63, kIdRoundTripAir = 64,
                    kIdStinger = 68, kIdStingerAir = 70, kIdStingerDt = 72, kIdStingerAirDt = 74, kIdDrive = 75,
                    kIdOverDrive = 76, kIdMillionStab = 0x86,
@@ -663,6 +673,8 @@ constexpr uint32_t kIdHelm = 60, kIdHighTime = 61, kIdHighTimeJump = 62, kIdRoun
 inline bool is_force_edge_attack(uint32_t id) { return id >= kIdFirst && id <= kIdLast; }
 }
 void register_force_edge();   // its rows and ticks (plugin init)
+void fe_combo_b_steer(void* pl);   // forceedge.cpp: the B combo's spin steers
+void starfall_reflect_update(void* pl, VergilFields* fields);   // beowulf.cpp: the bounce follows its enemy
 // Round Trip (roundtrip.cpp)
 void register_round_trip();
 void register_drive();
@@ -675,6 +687,8 @@ void bw_damage_update(void* pl, VergilFields* f);   // beowulf.cpp: the just rel
 void bw_uv_update(void* pl, VergilFields* f);   // beowulf.cpp: the gauntlets' glow scroll, every tick
 void player_fx_joint(void* pl, int index, int joint, int id);   // effects.cpp: list 0x39 #index on a joint (id >= 0: registered)
 void player_fx_end(void* pl, int id);
+void motion_effect(void* pl, uint16_t work);   // effects.cpp: a motion-effect element by its work value
+void* player_fx_path(void* pl, const char* path, int id);   // effects.cpp: an .efl by path following him
 // effects.cpp: following him, registered under id (-1: not); ground = only the records of the ground's material
 // (SE's setEffectConst with getEfctMtrlFlg: the stone dust / water splash / ... variants of a landing)
 void player_fx_reg(void* pl, int index, int id, bool ground = false, uint32_t group = 0);
@@ -710,6 +724,9 @@ constexpr uint32_t kIdLeftStraight = 0x20, kIdRightBody = 0x21, kIdHyakuretsu = 
                    kIdStarfall = 0x27, kIdStraight = 0x28, kIdKick13 = 0x29, kIdLunar = 0x2C, kIdLunarAir = 0x2D,
                    kIdLunarAirDt = 0x2E, kIdLunarDt = 0x2F, kIdRisingSun = 0x31, kIdRisingDragon = 0x32,
                    kIdDivine = 0x33, kIdDivineMax = 0x34;
+// ours (the user, 2026-12-14): Rising Sun, DT Lunar Phase's double-kick finisher (0x356) as a move of its own on
+// lock-on + back, forward + melee, ground and air (kIdRisingSun above is SE's Beast Uppercut, a misnomer)
+constexpr uint32_t kIdRisingSunKick = 92;
 }
 // Drive and Over Drive (drive.cpp)
 // every tick: style pressed with melee held: the Trick Up wind-up / trick-window pushes and SE's same-time pushes into
