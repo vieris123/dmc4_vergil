@@ -138,21 +138,18 @@ static void quat_mul(const float first[4], const float second[4], float out[4]) 
 // rMotionEffect's target codes: 0x0A / 0x0B the held short weapon (here the Yamato), 0x14 / 0x15 the long weapon (the
 // summoned swords: no model, skipped); anything else = him
 constexpr uint8_t kTargetShortFirst = 0x0A, kTargetShortLast = 0x0B, kTargetLongFirst = 0x14, kTargetLongLast = 0x15;
-static void mef_spawn(void* pl, const MefElement& element, uint32_t& seed) {
+static void* mef_spawn(void* pl, const MefElement& element, uint32_t& seed) {
     void* target = pl;
     if (element.target >= kTargetShortFirst && element.target <= kTargetShortLast) target = api->players->own_weapon_model(pl, 0);
-    else if (element.target >= kTargetLongFirst && element.target <= kTargetLongLast) return;
-    if (!target) return;
+    else if (element.target >= kTargetLongFirst && element.target <= kTargetLongLast) return nullptr;
+    if (!target) return nullptr;
     float degrees[3];
     for (int axis = 0; axis < 3; ++axis)
         degrees[axis] = element.rot[axis] + (element.rnd[axis] ? (rnd_unit(seed) * 2.0f - 1.0f) * element.rnd[axis] : 0.0f);
     float turn[4];
     euler_quat(degrees, turn);
     const uint32_t material = element.material ? api->game->ground_material(pl) : kAllMasks;
-    if (element.konst) {
-        api->game->effect_joint(element.path, target, element.bone, element.ofs, turn, fx_group(pl, 0), material);
-        return;
-    }
+    if (element.konst) return api->game->effect_joint(element.path, target, element.bone, element.ofs, turn, fx_group(pl, 0), material);
     // placed: the target's position, the offset turned by his yaw (on the ground: no height offset)
     const float yaw = at<float>(pl, pf::kRotNow);
     const float offset[3] = {element.ofs[0], element.ground ? 0.0f : element.ofs[1], element.ofs[2]};
@@ -161,13 +158,20 @@ static void mef_spawn(void* pl, const MefElement& element, uint32_t& seed) {
     const float yaw_turn[4] = {0.0f, std::sin(yaw * 0.5f), 0.0f, std::cos(yaw * 0.5f)};
     float rotation[4];
     quat_mul(yaw_turn, turn, rotation);
-    api->game->effect(element.path, pl, kEffectLine, fx_group(pl, 0), material, 1, position, rotation);
+    return api->game->effect(element.path, pl, kEffectLine, fx_group(pl, 0), material, 1, position, rotation);
 }
+
+// combo C's mash loop (motion 0x10D) spawns its slashes (element 300, ec130_03v0, following him) at frames 0, 12 and
+// 24 of every loop, each playing out its own life: they went on well after the mash stopped. Ours (the user,
+// 2026-12-14: "it should stop when the mashing stops"): registered under kFxBarrage and faded when the motion ends
+constexpr uint32_t kBarrageMotion = 0x10D;
+constexpr uint16_t kBarrageWork = 300;
 
 void motion_effects_update(void* pl, VergilFields* fields) {
     const uint32_t motion = dmc5_motion_key(pl);   // the DMC5 moves by attack id (dmc5.cpp), every other by motion
     const float now = frame(pl);
     const bool fresh = motion != fields->fx_motion || now < fields->fx_frame;   // a new motion, or it started over
+    if (fields->fx_motion == kBarrageMotion && motion != kBarrageMotion) player_fx_end(pl, kFxBarrage);
     const float since = fresh ? -1.0f : fields->fx_frame;
     fields->fx_motion = (uint16_t)motion;
     fields->fx_frame = now;
@@ -175,7 +179,10 @@ void motion_effects_update(void* pl, VergilFields* fields) {
     for (const FxTrigger& trigger : kFxTriggers) {
         if (trigger.motion != motion) continue;
         if ((float)trigger.frame <= since || (float)trigger.frame > now) continue;
-        if (const MefElement* element = mef_element(trigger.work)) mef_spawn(pl, *element, seed);
+        const MefElement* element = mef_element(trigger.work);
+        if (!element) continue;
+        void* effect = mef_spawn(pl, *element, seed);
+        if (effect && element->work == kBarrageWork) api->game->register_effect(effect, pl, kEraseReset, kFxBarrage);
     }
     for (int index = 0; index < kDmc5FxCount; ++index) {
         const Dmc5FxTrigger& trigger = kDmc5Fx[index];

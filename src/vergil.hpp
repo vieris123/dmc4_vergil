@@ -244,6 +244,7 @@ enum FxId : int {
     kFxDrive = 16,         // ... its Drive charge glow
     kFxJceHalo = 17,       // JCE's ground halo (SE 11: 7-11 are the cut charge's, which holding melee for JCE starts)
     kFxDtAura = 18,        // the Devil Trigger aura (SE 17)
+    kFxBarrage = 19,       // combo C's mash slashes (effects.cpp): they fade when the mash loop's motion ends (ours)
 };
 
 struct SeWindow { uint16_t motion; uint8_t bit; uint16_t work; uint16_t from, to; };
@@ -306,7 +307,7 @@ constexpr int kChainHold = 10;   // ours: ticks melee must be held at a cut's ju
 constexpr float kMaxDistance = 2000.0f, kOffsetY = 150.0f, kOffsetZ = 500.0f;
 constexpr float kBeginCol = 10.0f, kLoopCol = 5.0f;
 constexpr int kLoopColCount = 2;
-constexpr float kAirSpeedY = 6.0f, kAirGravity = -0.2f, kAirJrSpeedY = 4.0f, kAirJrGravity = -0.1f;
+constexpr float kAirSpeedY = 6.0f, kAirGravity = -0.2f;   // both cuts (SE's just cut: 4.0 / -0.1, unused)
 constexpr float kAirComboAddSpeedY = -0.3f;          // mYamato.AirComboLoop_AddSpeedY
 // ours (the user, 2026-12-05: "the gravity after jdc is too fast"): the air cut's end 0x119 switches to this at its
 // free2 (frame 2) instead of SE's fall gravity (pl_param[94], -1.5: from 3.5 m he hit the floor 20 ticks later at

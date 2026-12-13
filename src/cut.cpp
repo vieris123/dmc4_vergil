@@ -385,8 +385,10 @@ void cut_tick(void* pl, uint32_t id) {
         if (air) {   // SE: clearSpd, the rise (+ AirComboLoop_AddSpeedY per air attack), setInertiaMove, addJumpAtckCnt
             clear_speed(pl);
             uint8_t& count = at<uint8_t>(pl, pf::kJumpAtckCnt);   // setActionAtck already counted this attack
-            vel_y(pl) = just ? ds::kAirJrSpeedY : ds::kAirSpeedY + (float)(count - 1) * ds::kAirComboAddSpeedY;
-            acc_y(pl) = just ? ds::kAirJrGravity : ds::kAirGravity;
+            // ours (the user, 2026-12-14: "jdc gravity can be a bit inconsistent"): the just cut rises and falls as the
+            // plain one (SE's DSlashJR rise 4.0 / gravity -0.1 floated it differently); the air-count decay stays SE's
+            vel_y(pl) = ds::kAirSpeedY + (float)(count - 1) * ds::kAirComboAddSpeedY;
+            acc_y(pl) = ds::kAirGravity;
             api->players->set_inertia_move(pl);   // keeps x 0.2 (first air attack) / x 0.9 of his speed, clamped
             const int add = ds::kCut1Count;   // SE's just cut adds DSlash1_Count too (0x4DD5E4 reads it)
             count = (uint8_t)(count + add > 50 ? 50 : count + add);
