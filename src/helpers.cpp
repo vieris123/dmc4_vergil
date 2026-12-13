@@ -208,10 +208,18 @@ void offset_by_yaw(const float* origin, float yaw, const float* offset, float ou
 }
 // a unit's position (any unit: enemies, his own)
 const float* unit_pos(void* unit) { return &at<float>(unit, pf::kPos); }
-// a random seed from game state (rolls back): the frame, this Vergil and a salt for the call site; never 0
+// a random seed from game state that rolls back and is the same on every machine (netplay): his own tick count (in
+// his fields), his player slot (a Doppelganger: its owner's + 4) and a salt for the call site; never 0. Not
+// api->frame_count() (counted from boot, not rewound) or the serial (a process-wide counter)
 uint32_t seed_for(void* player, uint32_t salt) {
     const VergilFields* fields = fields_of(player);
-    uint32_t seed = (uint32_t)api->frame_count() * 2654435761u ^ salt * 40503u ^ (fields ? fields->serial * 0x9E3779B9u : 0u);
+    int slot = api->players->index_of(player);
+    if (slot < 0) {
+        void* owner = api->players->clone_owner(player);
+        slot = owner ? api->players->index_of(owner) + 4 : 8;
+    }
+    const uint32_t ticks = fields ? fields->ticks : 0u;
+    uint32_t seed = ticks * 2654435761u ^ salt * 40503u ^ (uint32_t)(slot + 1) * 0x9E3779B9u;
     return seed ? seed : 0x2545F491u;
 }
 

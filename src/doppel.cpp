@@ -120,6 +120,16 @@ void clone_tick(void* clone) {
         for (int index = 0; index < shell_count && index < 64; ++index) api->shells->end(shells[index]);
     }
     set_hidden(clone, kHidePutAway, away);
+    // put away it stays with its owner, still: placed beside him on his first tick in a room, it could stand past a ledge
+    // (Bloody Palace's arena edge) and fell for good (y -21000, netplay runs 2026-12-13); a call places it beside him
+    void* owner = api->players->clone_owner(clone);
+    if (away && owner) {
+        const float* owner_pos = unit_pos(owner);
+        float* clone_pos = &at<float>(clone, pf::kPos);
+        for (int axis = 0; axis < 3; ++axis) clone_pos[axis] = owner_pos[axis];
+        const float still[3] = {0.0f, 0.0f, 0.0f};
+        api->game->actor_velocity(clone, still, nullptr);
+    }
 }
 
 } // namespace

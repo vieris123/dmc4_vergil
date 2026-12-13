@@ -267,6 +267,7 @@ void trick_down(void* pl, bool ground) {   // SE moveAct_AirTrick_TrickDownGroun
         clear_speed(pl);
         if (!ground) down_air_drift(pl, f);
         set_atck_id(pl, 0);
+        api->players->dodge_sensor(pl);   // a perfect dodge (dodge.cpp; SE makes it from an LMT event, bit 0x17)
         f->clear_on_action = 1;   // SE mSetActionClearSpeed: a cancel out of it starts at zero speed
         f->jump_buf = 0;
         play(pl, ground ? trick::kDownG : trick::kDownA, 5, 3.0f);
@@ -355,6 +356,7 @@ void trick_side(void* pl) {
         f->clear_on_action = air ? 0 : 1;
         clear_speed(pl);
         set_atck_id(pl, 0);
+        api->players->dodge_sensor(pl);   // a perfect dodge (dodge.cpp)
         const float facing = at<float>(pl, pf::kRotNow);   // the lock-on stance faces the target
         face(pl, facing);
         const float side_turn = trick::kSideMoveRot * kDegToRad;

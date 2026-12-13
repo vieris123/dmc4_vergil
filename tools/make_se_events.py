@@ -32,7 +32,15 @@ def main(src, dst):
             motion = BANKS[stem] << 8 | int(block)
             frame = 0
             open_at = {}
-            for value, frames in g["runs"]:
+            runs = [list(run) for run in g["runs"]]
+            # 250 of SE's 258 blocks end on a one-frame run with every bit off: the format's closing run, not a gap.
+            # Taken as one, every window reaching a looping motion's end shut for its last frame, and the Judgement
+            # Cut charge (0x1A) reset there: the cue flashed again on every idle / walk / run loop (the user,
+            # 2026-12-13). The windows run to the motion's end instead.
+            if len(runs) > 1 and runs[-1] == [0, 1]:
+                runs[-2][1] += 1
+                runs.pop()
+            for value, frames in runs:
                 for bit in BITS:
                     on = (value >> bit) & 1
                     if on and bit not in open_at:

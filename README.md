@@ -5,7 +5,7 @@ files converted from SE by Albam. The plan and the reasons are in `E:\DMC mod st
 V0-V7); the reverse-engineering notes are in `Vibed\RE` (`vergil_se.md`, `own_player_class.md`,
 `player_move_pipeline.md`, ...). Departures from SE are the user's, listed in the plan.
 
-The plugin uses dmc4_hook's public plugin API only (`plugin_sdk\include\dmc4_plugin.h`, version 25: it ships with the
+The plugin uses dmc4_hook's public plugin API only (`plugin_sdk\include\dmc4_plugin.h`, version 27: it ships with the
 hook it was built against). Anything it would have to reach around the API for is a gap in the hook and gets fixed
 there; what's left are reads and writes of the game's player fields by named offset (`pf::` in `src\vergil.hpp`).
 
@@ -27,8 +27,9 @@ DMC5's delays, his SE HUD and his sounds. Concentration is dropped (the user). F
   nativePC>` (Round Trip's blade group in `pl030Shl.col`) and `tools\patch_atk.py <game nativePC> <out nativePC>` (the
   human Rapid Slash's normal hits and marks in `pl030.atk` / `pl030Shl.atk`), then `tools\add_dmc5_hits.py <game
   nativePC> <out nativePC>` (the DMC5 moves' entries, groups and rows). All are idempotent.
-- Turn it on with the plugin's "Play as Vergil" checkbox (saved as `plugin.vergil.play` in dmc4_hook.cfg), or start the
-  game with the environment variable `DMC4_VERGIL_PLAYER1=1` (test runs).
+- Pick him for player 1 on the game's character prompt or in dmc4_hook's Plugins panel ("Player 1", saved as
+  `character_p1` in dmc4_hook.cfg; dmc4_hook sdk/CharacterSelect), or start the game with `DMC4_PLAYER1=Vergil`
+  (`DMC4_VERGIL_PLAYER1=1` still works; test runs, not saved).
 
 ## Layout
 

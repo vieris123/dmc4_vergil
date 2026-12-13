@@ -225,7 +225,10 @@ int battle_footwork_motion(void* pl) {
 // his body's parts with the drawn weapon (SE setBeowulfParts 0x4F7DD0, by the held one; ours by display_weapon)
 uint32_t body_parts_for(void* pl) {
     const VergilFields* fields = fields_of(pl);
-    if (fields && fields->dt_type) return dt_body_parts(pl, fields);   // the DT models' own parts (devil.cpp)
+    // by the body the model shows (the hook's form), not his DT flag: a mask for the other body hides his arms
+    const int shown_form = api->players->form(pl);
+    const bool devil_body = shown_form >= 0 ? shown_form != 0 : fields && fields->dt_type;
+    if (fields && devil_body) return dt_body_parts(pl, fields);   // the DT models' own parts (devil.cpp)
     const int shown = fields && fields->disp_weapon ? fields->disp_weapon : held_weapon(pl);
     return shown == wp::kBeowulf ? kBodyPartsBeowulf : kBodyPartsHuman;
 }

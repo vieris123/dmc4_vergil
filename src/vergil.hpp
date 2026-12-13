@@ -22,7 +22,7 @@ extern int character;   // his character number
 // rewinds them with him). Every Vergil (players 1 / 2, the Doppelganger) has his own.
 struct VergilFields {
     uint32_t tag;        // 'VRGL' once created
-    uint32_t serial;     // which Vergil this is (1, 2, ...)
+    uint32_t serial;     // which Vergil this is (1, 2, ...): log lines only (not game state: a process-wide count)
     uint32_t taunts;     // taunts so far: picks between a rank's two (SE rolls MtRandom; this rolls back with him)
     // the tricks (SE uPlayerVergil::cAirTrickCtrl and his trick members)
     void* trick_target;      // the air trick's target unit
@@ -157,7 +157,10 @@ struct VergilFields {
     uint8_t dg_pad2[2];
     float od_first_dir[3];       // Over Drive: the first wave's direction, which the second takes (drive.cpp)
     float dmc5_prev_frame;       // Void Slash's frame last tick, -1 outside it (dmc5.cpp: the rift at frame 42)
-    uint8_t od_pad[4];
+    uint16_t dodge_count;        // perfect dodges (dodge.cpp): the Concentration stand-in, read by nothing yet
+    uint8_t od_pad[2];
+    uint32_t ticks;              // his ticks since he was made (slots.cpp): seed_for's clock, rewound with him
+    uint8_t tick_pad[12];
 };
 static_assert(sizeof(VergilFields) % 16 == 0, "keep the size a multiple of 16");
 
@@ -692,6 +695,9 @@ extern const int kDmc5FxCount;
 uint32_t dmc5_motion_key(void* pl);   // a DMC5 move's key (by attack id) while he plays it, else motion_word
 void dmc5_update(void* pl, VergilFields* f);
 void register_dmc5();
+// dodge.cpp: the perfect dodge (DT, the Concentration stand-in count, dmc4_hook's slow time)
+void register_dodge();
+uint32_t fields_checksum(void* player, const void* fields_memory, void* user);   // dodge.cpp: netplay's compare
 // hud.cpp: his SE HUD on Dante's cockpit (dmc4_hook API 20 api->hud; Vibed/Vergil/hud.md)
 void register_hud();
 void hud_forget(void* player);   // plugin.cpp destroy: drop the player's HUD state

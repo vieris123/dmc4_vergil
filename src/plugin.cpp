@@ -1,4 +1,5 @@
-// plugin.cpp: Special Edition Vergil as a player class (Vibed/Vergil/README.md): registration, setting, panel.
+// plugin.cpp: Special Edition Vergil as a player class (Vibed/Vergil/README.md): registration, panel. Who plays him is
+// dmc4_hook's to decide (sdk/CharacterSelect: the game's character prompt, the Plugins panel, netplay).
 #include "vergil.hpp"
 #include "imgui.h"
 
@@ -6,8 +7,6 @@ const dmc4_api* api;
 dmc4_plugin* self;
 int character = -1;
 
-static bool play_as_vergil = false;   // the setting
-static bool applied = true;   // set_player1 matches play_as_vergil
 static int alive = 0;         // Vergil objects now
 static uint32_t made = 0;     // made so far
 // read on the game thread, shown in the panel
@@ -61,10 +60,6 @@ void body_parts() {
 }
 
 void on_frame(void*) {
-    if (!applied) {
-        applied = true;
-        api->players->set_player1(play_as_vergil ? character : -1);
-    }
     body_parts();
     void* player1 = api->players->get(0);
     p1_character = player1 ? api->players->character_of(player1) : -2;
@@ -76,11 +71,9 @@ void on_panel(void*) {
     ImGui::SetCurrentContext(static_cast<ImGuiContext*>(api->imgui_context()));
     const char* kJdc[] = {"SE (ec130_06)", "DanteJdc (ec002_00v0)"};
     if (ImGui::Combo("Judgement Cut effect", &g_jdc_effect, kJdc, 2)) api->config_set(self, "jdc_effect", g_jdc_effect ? "1" : "0");
-    if (ImGui::Checkbox("Play as Vergil", &play_as_vergil)) {
-        api->config_set(self, "play", play_as_vergil ? "1" : "0");
-        applied = false;
-    }
-    ImGui::TextDisabled("Player 1 of the rooms built from now on (enter a room or restart to see it).");
+    const char* pick = api->players->player1_pick();
+    ImGui::Text("Player 1's pick: %s", pick && *pick ? pick : "the game's choice");
+    ImGui::TextDisabled("Picked on the game's character prompt or dmc4_hook's Plugins panel (Player 1).");
     ImGui::Text("Character %d, %d alive, %u made", character, alive, made);
     if (p1_character == -2) ImGui::TextDisabled("No player 1");
     else ImGui::Text("Player 1: %s%s", api->players->character_name(p1_character) ? api->players->character_name(p1_character) : "?",
@@ -96,8 +89,8 @@ DMC4_PLUGIN_EXPORT int dmc4_plugin_init(const dmc4_api* host_api, dmc4_plugin* p
     info->version = "0.7";
     info->author = "dmc4_hook";
     info->description = "SE Vergil as a player class: Dante's class with his own files, motions and movement slots.";
-    if (api->version < 25) {   // the plugin ships with its hook: every function it calls is there from 25 on
-        api->log(self, DMC4_LOG_ERROR, "needs plugin API 25 (dmc4_hook built with this plugin)");
+    if (api->version < 27) {   // the plugin ships with its hook: every function it calls is there from 27 on
+        api->log(self, DMC4_LOG_ERROR, "needs plugin API 27 (dmc4_hook built with this plugin)");
         return 1;
     }
 
@@ -117,6 +110,7 @@ DMC4_PLUGIN_EXPORT int dmc4_plugin_init(const dmc4_api* host_api, dmc4_plugin* p
     cls.create = create;
     cls.destroy = destroy;
     cls.motion = weapon_motion;   // API 16: idle / walk / runs / the stance by the held weapon (weapons.cpp)
+    cls.checksum = fields_checksum;   // API 27: netplay's compare of his fields (dodge.cpp)
     register_weapons();   // before any player is made: the character file's <weapons> name these classes
     character = api->players->register_class(self, &cls);
     if (character < 0) return 2;
@@ -129,6 +123,7 @@ DMC4_PLUGIN_EXPORT int dmc4_plugin_init(const dmc4_api* host_api, dmc4_plugin* p
     register_beowulf();
     register_jce();
     register_dmc5();
+    register_dodge();
     register_hud();
     api->players->add_input_tick(self, doppel_input, nullptr);   // the Doppelganger (doppel.cpp)
     dmc4_shell_class form = {};
@@ -169,10 +164,6 @@ DMC4_PLUGIN_EXPORT int dmc4_plugin_init(const dmc4_api* host_api, dmc4_plugin* p
 
     const char* jdc = api->config_get(self, "jdc_effect");   // "plugin.vergil.jdc_effect"
     g_jdc_effect = jdc && jdc[0] == '1' ? 1 : 0;
-    const char* saved = api->config_get(self, "play");   // "plugin.vergil.play" in dmc4_hook.cfg
-    const char* env = std::getenv("DMC4_VERGIL_PLAYER1");
-    play_as_vergil = (saved && saved[0] == '1') || (env && env[0] == '1');
-    applied = !play_as_vergil;   // nothing to undo when off
 
     if (std::strcmp(api->imgui_version, IMGUI_VERSION) == 0) {
         void *alloc_fn, *free_fn, *user_data;

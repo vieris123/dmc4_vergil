@@ -61,6 +61,8 @@
   </dt>
   <!-- his hitboxes and hurtboxes (SE's .atk v8 / .col converted to DX9's by Albam); LMT event table 1 picks the groups -->
   <collision atk="Collision\pl030" col="Collision\pl030" idx="Collision\pl030" dfd="Collision\pl030"/>
+  <!-- the game's character prompt (dmc4_hook sdk/CharacterPrompt): SE's Mission Menu portrait, converted by Albam -->
+  <menu portrait="id\mm\mm_v01_NOMIP_BM"/>
   <!-- his Yamato (SE uPlWpVergilYamato): the sheath at the hip (joint 151), the blade in it or in his right hand (150);
        the plugin moves them by the motion's event bits -->
   <weapon model="model\game\wp042\wp042" sheath="model\game\wp042\wp042_01" hand_joint="150" sheath_joint="151"

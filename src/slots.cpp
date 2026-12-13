@@ -212,6 +212,7 @@ void __fastcall move_player_before(void* pl, void*) {
     call_base_slot<void>(146, pl);
     weapon_change_gate_off(pl);   // switching on every tick; the running attack stays drawn with its weapon (weapons.cpp)
     if (VergilFields* fields = fields_of(pl)) {
+        ++fields->ticks;   // seed_for's clock
         rapid_melee_update(pl, fields);
         ds_update(pl, fields);
         ds_charge_fx_update(pl, fields);

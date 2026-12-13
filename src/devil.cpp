@@ -182,9 +182,10 @@ void dt_update(void* pl, VergilFields* f) {
     if (f->dt_timer > 0.0f) {
         f->dt_timer -= delta(pl);
         const float timer_left = f->dt_timer;
-        if (timer_left <= kSwap && f->dt_type != f->dt_req) {
+        // the form only counts once the models changed: a refused swap is tried again next tick (until 2026-12-13 a
+        // refused one left him in DT on the human body, drawn with the DT body's part mask: arms missing)
+        if (timer_left <= kSwap && f->dt_type != f->dt_req && api->players->set_form(pl, f->dt_req)) {
             const bool from_human = f->dt_type == 0;
-            api->players->set_form(pl, f->dt_req);
             f->dt_type = f->dt_req;
             if (from_human) {
                 player_fx_reg(pl, kFxAura, kFxDtAura);   // the aura (SE id 17, EFCT_TYPE_NOT_ERASE)
