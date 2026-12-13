@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aerial Cleave's landing slam (DMC5 YMT_Divingslash_Finish, pl030_dmc5.lmt block 3, 145 frames): reached from the
+     hover or the dive on ground contact. The slam hits at 1-4 (LMT event, .idx row 246: 280 damage, a low bounce: a
+     launch at BlownRate 0.4), camera shake at 2, Yamato sheathed at 80-82. Cancels from DMC5's clip: gun any time,
+     jump 10 / 20, attacks + taunt 25 / 35, all from 54. -->
+<move name="vergil_dmc5_aerial_cleave_land" character="vergil" id="0x8B" version="2">
+  <lmt path="motion\pl030\pl030_dmc5" coat="motion\pl030_03\pl030_03_dmc5"/>
+  <stage name="slam" block="3" ctn="0:10" attr="4" interp="2" stop="true" land="none">
+    <status frame="0" value="land"/>
+    <cancel frame="0" kind="open" categories="C_GUN"/>
+    <trigger frame="2" byte="camVib" value="6"/>
+    <trigger frame="3" byte="padVib" value="3"/>
+    <cancel frame="10" kind="buffer" categories="C_JUMP"/>
+    <cancel frame="20" kind="open" categories="C_JUMP"/>
+    <cancel frame="25" kind="buffer" categories="C_NORM0 C_COMMAND C_CHOUHATSU"/>
+    <cancel frame="35" kind="open" categories="C_NORM0 C_COMMAND C_CHOUHATSU"/>
+    <cancel frame="54" kind="open" categories="C_ALL"/>
+    <next on="motion_end" to="exit"/>
+  </stage>
+</move>

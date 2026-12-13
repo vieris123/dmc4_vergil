@@ -1,7 +1,11 @@
 // vergil.hpp: what the plugin's modules share (Special Edition Vergil as a player class; Vibed/Vergil/README.md).
-// Plugin API 15. Modules: plugin.cpp (registration, panel), slots.cpp (his vtable slots, rows), helpers.cpp,
-// se_events.cpp (SE's LMT event windows), tricks.cpp, cut.cpp (Judgement Cut), effects.cpp (SE effect list 0x39),
-// swords.cpp (summoned swords and formations), combob.cpp (Combo B's marks).
+// Plugin API 24 (the hook it ships with). Modules: plugin.cpp (registration, panel),
+// slots.cpp (his vtable slots, rows), helpers.cpp (shared helpers, the move ticks' windows), se_events.cpp (SE's LMT
+// event windows), tricks.cpp, cut.cpp (Judgement Cut), jce.cpp (Judgement Cut End), effects.cpp (SE effect list 0x39),
+// swords.cpp (the single summoned sword, the gun commands), formations.cpp (Circle / Gale / Assault / Rain), combob.cpp
+// (Combo B's and Rapid Slash's marks), weapons.cpp (his weapon objects, changes, body parts), beowulf.cpp, forceedge.cpp,
+// roundtrip.cpp, drive.cpp (Drive / Over Drive, the same-time pushes), devil.cpp (Devil Trigger), doppel.cpp
+// (Doppelganger), hud.cpp (his HUD).
 #pragma once
 #include "dmc4_plugin.h"
 #include <cmath>
@@ -14,12 +18,11 @@ extern const dmc4_api* api;
 extern dmc4_plugin* self;
 extern int character;   // his character number
 
-// His own members, after Dante's object. Placeholder content for now: a tag to prove the memory is his, and a counter
-// his create / destroy keep.
+// His own members, after the player object (dmc4_hook API class_fields; kept in the player object, so a netplay rollback
+// rewinds them with him). Every Vergil (players 1 / 2, the Doppelganger) has his own.
 struct VergilFields {
     uint32_t tag;        // 'VRGL' once created
     uint32_t serial;     // which Vergil this is (1, 2, ...)
-    float concentration; // V6
     uint32_t taunts;     // taunts so far: picks between a rank's two (SE rolls MtRandom; this rolls back with him)
     // the tricks (SE uPlayerVergil::cAirTrickCtrl and his trick members)
     void* trick_target;      // the air trick's target unit
@@ -27,7 +30,7 @@ struct VergilFields {
     float trick_offset[4];   // the arrival offset beside the target, fixed at the warp's start
     float timer0, timer1;    // the state functions' mActTimer[0] / [1]
     float trick_wait;        // frames before the next air trick (cAirTrickCtrl::mWaitFrame)
-    uint8_t trick_ground;    // the air trick lands on the ground (mGround)
+    uint8_t trick_pad0;
     uint8_t trick_up_count;  // Trick Ups since he last stood (mTrickUpCount: one per air time)
     uint8_t trick_right;     // Trick Side goes to his right (SE mJump.type JUMP_TYPE_R)
     uint8_t trick_side_air;  // Trick Side started in the air
@@ -36,18 +39,16 @@ struct VergilFields {
     uint8_t ds_update, ds_set_action, ds_just_release, ds_just_reserve, ds_enable_seq, ds_just_right;
     uint8_t clear_on_action;   // SE mSetActionClearSpeed: the next action starts at zero speed (Trick Side / Down)
     uint8_t ds_free2;          // the air cut switched to the fall gravity at free2
-    void* ds_target;          // the cut's target (mDSlashCtrl.mpTarget) and its lock-on point
-    float ds_target_pos[3];
-    float cut_prev_frame;     // the motion frame last tick (single-frame windows at 1.2x speed)
+    void* ds_target;          // the cut's target (mDSlashCtrl.mpTarget)
+    float move_prev_frame;    // the coded moves: the motion frame last tick (begin_tick / end_tick / window_crossed)
     float ds_interval;        // mTameJustInterval: frames before the next charge-loop just window
     void* last_hit[4];        // the enemies he hit last, newest first (SE cLastAttackCtrl, 10 there)
-    float ds_just_time, ds_tame_time, ds_tame_window, ds_no_reset;
+    float ds_just_time, ds_tame_time, ds_tame_window;
     float ds_reserve_srt, ds_reserve_end;   // the just-release buffer: frames before the motion's just frame
     uint32_t ds_motion, ds_atck_id, ds_action;   // last tick's motion word / attack id / action (motion / attack starts)
-    // ... the cut actions (mActTimer[0] / mActCnt[0]) and their hits (uPlVergilShell_DSlash: a place and its clock)
+    // ... the cut actions (mActTimer[0] / mActCnt[0]); their hits are shells (cut.cpp, CutFields)
     float cut_timer;
     uint32_t cut_count;
-    struct CutHit { float pos[3]; float age; uint8_t hits, active, just, pad; } cut_hits[4];
     uint8_t ds_held;          // melee was held last tick (a release seen after a hit stop, which skips slot 153)
     uint8_t pad0[3];
     float ds_prev_frame;      // the motion frame last tick (windows stepped over at high motion speed)
@@ -86,11 +87,11 @@ struct VergilFields {
     // the Force Edge moves (forceedge.cpp; SE mActFlag[0] / mActCnt[0])
     uint8_t fe_flag0;            // Stinger: the ledge jump is armed; High Time Jump: free2's gravity switch is done
     uint8_t fe_tier;             // Helm Breaker's height tier (0-2)
-    uint16_t fe_motion;          // the motion the event windows were last read on (a new one restarts the window scan)
+    uint16_t move_motion;        // the motion move_prev_frame belongs to (begin_tick: a new one restarts the window scan)
     uint8_t ds_fx_hand;          // the charge glow was spawned for the sheath in his left hand (joint 153), else the hip
     uint8_t rt_out;              // Round Trip: Force Edge is thrown (SE mIsRoundTrip, the player's and the weapon's)
     uint8_t rt_free2;            // the air Round Trip switched to his gravity at free2
-    uint8_t tu_delay;            // ours: ticks a style press has waited for melee (Over Drive) before Trick Up; 0xFF = go
+    uint8_t drive_level;         // Drive's charge level (0-2) / Over Drive's waves sent (bits 1, 2): drive.cpp
     // Round Trip (roundtrip.cpp; SE uPlayerVergil::updateRoundTrip, uPlWpVergilForceEdge's throw)
     float rt_timer;              // ticks before the sword comes back by itself (mRoundTripFrame)
     dmc4_shell rt_shell;         // the thrown sword
@@ -100,11 +101,11 @@ struct VergilFields {
     float bw_timer;              // the charge's ticks
     uint8_t bw_level;            // the charge level reached (0-2, 3 = max)
     uint8_t bw_just;             // released in a just window
-    uint8_t bw_roll;             // Lunar Phase rolls done (not reset at a ground start, as SE)
+    uint8_t bw_roll;             // the air Lunar Phase's rolls done
     uint8_t bw_hit;              // his attack hit something since the move cleared it (hit_message)
     uint8_t bw_hitfx;            // Lunar Phase's hit effect is out
-    uint8_t bw_fall;             // Lunar Phase's finish fell to -15 / Divine Dragon's air pose played
-    uint8_t bw_free;             // Lunar Phase's finish saw its free0
+    uint8_t bw_fall;             // Lunar Phase's finish fell to -15
+    uint8_t bw_free;             // Lunar Phase's finish saw its free0 / Divine Dragon's hop air pose played
     uint8_t bw_dmg;              // the just release's x1.5 is on his collision manager
     int8_t disp_weapon;          // the weapon drawn: the held one, or during an attack the one it started with (weapons.cpp)
     uint8_t disp_atck;           // the attack id (low byte) disp_weapon was taken for; 0 = none
@@ -112,7 +113,7 @@ struct VergilFields {
     // Judgement Cut End (jce.cpp; SE moveAtck_Yamato_D_Slash_Zetsu's mActTimer[2] / mActFlag[0-3] / mZanzouFlag1-2)
     float jce_timer2;            // ticks before the enemies are held (Zetto_EnemyFixFrame)
     uint8_t jce_flags;           // 1 free0 seen, 2 shell made, 4 enemies held, 8 effect at free2, 0x10 / 0x20 afterimages
-    uint8_t jce_hidden;          // he is hidden (his unit's UATTR_DRAW cleared) between the dash and the finish
+    uint8_t hidden_by;           // why his unit isn't drawn (HideReason bits; set_hidden): JCE's dash, a clone put away
     // Force Edge's charge effects on the sword (drive.cpp fe_charge_fx_update; SE mRoundEffectPhase / mDriveEffectPhase)
     uint8_t rt_fx_phase, drive_fx_phase;
     uint16_t fe_hold;            // ticks melee has been held with Force Edge in hand (SE getCmdTameTime of command 30)
@@ -138,7 +139,7 @@ struct VergilFields {
         float yaw;               // the stick's world yaw (+0x1420)
         uint8_t level;           // the stick's level 0-2 (+0x141C)
         uint8_t dgtl;            // its digital directions (+0x1424)
-        uint8_t pad[2];
+        uint16_t tick;           // api->frame_count()'s low 16 bits when recorded (doppel.cpp: the clone skips this tick's)
     };
     void* dg_clone;              // the clone: made on his first tick in a room (as Nero's stand in his setup), kept
     uint8_t dg_mode;             // 0 put away (hidden, idle); else the d-pad direction of its delay: 1 up, 2 right, 3 left
@@ -147,39 +148,106 @@ struct VergilFields {
     uint8_t dg_pad;
     float dg_tap_timer;          // a second press of the same direction within this recalls it
     float dg_grace;              // ticks after a call / recall it takes no input (he repositions)
-    uint16_t dg_head;            // the ring's next entry
-    uint16_t dg_pad3;
+    uint16_t dg_pad3[2];
     uint32_t dg_count;           // entries recorded
     uint32_t dg_start;           // the first entry it may play: none from before a grace ended, none it already played
     DgInput dg_hist[64];
     uint8_t rt_drive_hold;       // melee has been held since Over Drive / Drive: no Round Trip from this hold (slots.cpp)
     uint8_t rapid_melee;         // DT Rapid Slash: 0 / 1 melee held since it started (SE mActFlag[1]), 2 = not in it
     uint8_t dg_pad2[2];
+    float od_first_dir[3];       // Over Drive: the first wave's direction, which the second takes (drive.cpp)
+    float dmc5_prev_frame;       // Void Slash's frame last tick, -1 outside it (dmc5.cpp: the rift at frame 42)
+    uint8_t od_pad[4];
 };
 static_assert(sizeof(VergilFields) % 16 == 0, "keep the size a multiple of 16");
 
-// ---- his slots (DX9 Dante's vtable numbering; SE uPlayerVergil's numbers in Vibed/RE/vergil_se.md) ----
-// The DX9 uPlayer fields they use (dmc4_hook sdk/uPlayer.hpp): the action phase mBdyAction[1].phase +0x1504, the
-// action number +0x14F0, mMotionFrameEnd[0] +0x2A54, the velocity +0xEC0 / +0xED0, the lock-on stance mPose: motTbl
-// +0x16DC, minRad / maxRad +0x16E8 / +0x16EC.
+// ---- DX9 uPlayer fields (Dante's layout; dmc4_hook sdk/uPlayer.hpp, Vibed/Vergil/se_physics.md "field map") ----
 template <typename T> inline T& at(void* p, uintptr_t off) { return *reinterpret_cast<T*>(static_cast<char*>(p) + off); }
+namespace pf {
+constexpr uintptr_t
+    kDelta = 0x10,          // mDeltaTime
+    kPos = 0x30,            // mPos (any unit's)
+    kPartsDisp = 0x13C,     // uModel::mPartsDisp[0]: the body's part mask
+    kFrame = 0x348,         // the motion frame
+    kVelX = 0xEC0, kVelY = 0xEC4, kVelZ = 0xEC8, kAccX = 0xED0, kAccY = 0xED4, kAccZ = 0xED8,
+    kBtnOn = 0x140C, kBtnTrg = 0x1410, kBtnRel = 0x1414, kBtnOnOld = 0x1418,   // the interface's buttons (Button below)
+    kStickLevel = 0x141C,   // the left stick's level 0-2
+    kStickYaw = 0x1420,     // ... its world yaw
+    kStickDir = 0x1424,     // ... its direction code (0 at rest; 1 / 2 / 4 / 8 = up / down / left / right on the pad)
+    kStickTrg = 0x1428, kStickRel = 0x142C,   // ... directions pressed / let go this tick
+    kAction = 0x14F0, kActionOld = 0x14F4,    // mActionNo / mActionNoOld (Action below)
+    kPhase = 0x1504,        // mBdyAction[1].phase: the action's phase
+    kActLimit = 0x1550,     // bit 0: snap to the ground
+    kActStat = 0x1554,      // 1 stand, 2 jump
+    kAtckId = 0x1564, kAtckIdOld = 0x1568,
+    kJumpData = 0x16B4,     // mJump: the jump table (36-byte entries [mode][5 types], control at +32)
+    kJumpType = 0x16B8, kJumpMode = 0x16BC,
+    kJumpAng = 0x16C0,      // mJump.moveAng
+    kPoseAng = 0x16CC,
+    kPoseStat = 0x16D0, kPoseHold = 0x16D4,   // mPose.stat (1 = POSE_ST_GUN) and its hold timer
+    kPoseMinRad = 0x16E8, kPoseMaxRad = 0x16EC,
+    kRotIsMove = 0x1708, kRotTarget = 0x170C, kRotNow = 0x1710, kRotMax = 0x1714,   // cRotateCtrl
+    kYoyaku = 0x1760,       // mYoyakuAtckId
+    kShortId = 0x1DB4,      // the held short weapon (SE uPlWeapon::ID)
+    kEnableShortId = 0x1DC0,   // the short weapon a change is going to (== kShortId: no change pending)
+    kMoveVel = 0x1E1C, kMoveAcc = 0x1E20,   // mMoveVel / mMoveAcc: the speed along kMoveAngle
+    kMoveAngle = 0x1E24,
+    kCollMgr = 0x1E8C,      // mCollMgr: his body's uCollisionMgr
+    kChangeCoolShort = 0x1E70, kChangeCoolGun = 0x1E74,   // the weapon changes' cooldowns
+    kChangeReqShort = 0x1E78, kChangeReqGun = 0x1E79,     // ... and their requests
+    kJumpAtckCnt = 0x1E7D, kWJumpCnt = 0x1E7E,
+    kPlParam = 0x1E9C,      // the player parameter block (rPlayerParam)
+    kCancelGate = 0x1F50,   // mIsCancelCehckEnable
+    kDtGauge = 0x1F24,      // mDevilTrg: the Devil Trigger gauge (10000 full)
+    kDtTimer = 0x1E6C,      // mDevilTrgTimer
+    kDtTrg = 0x2004,        // mIsDevilTriggerTrg
+    kCoatModel = 0x20C4,    // mpCoatMdl
+    kFlipCancel = 0x20C8,   // mIsFlipCancel (DX9 checkFlipCancel 0x804BC0)
+    kDownMaxSpeed = 0x2164,
+    kMotionWord = 0x28A8,   // the motion playing (low 16 bits)
+    kMotionKeepClsn = 0x2A38,   // mMotionSetClsnNoClear: a re-set motion keeps the collision
+    kFrameEnd = 0x2A54,     // mMotionFrameEnd[0]: the motion reached its end
+    kMotCncl = 0x30C0,      // mMotCncl[8] (0x2C each; +4 mStat: 2 = open, +8 its press)
+    kMotCnclJump = kMotCncl + 4 * 0x2C;   // C_JUMP
+// the player parameter block (kPlParam), by float index
+constexpr int kParamFallGravity = 94,   // -1.5: what setActionFall's kFallGravityParam stands for
+              kParamWeaponCool = 55,    // the weapon change cooldown (+0xDC)
+              kParamDownMaxSpeed = 103; // -45
+}
+// the interface's buttons (pf::kBtnOn / kBtnTrg / kBtnRel)
+enum Button : uint32_t {
+    kBtnMelee = 0x1, kBtnGun = 0x2, kBtnJump = 0x4, kBtnLockOn = 0x10, kBtnDevilTrigger = 0x40, kBtnSwordChange = 0x80,
+    kBtnGunChange = 0x100, kBtnStyle = 0x200,
+};
+// his action numbers (pf::kAction): uPlayer's, then SE's own (his action table, slots.cpp kActions)
+enum Action : int {
+    kActFootwork = 1, kActJump = 6, kActFall = 11, kActAttack = 12, kActTaunt = 23,
+    kActDtOn = 32, kActDtOnAir = 33, kActDtOff = 34,   // devil.cpp
+    kActBwJump = 44, kActBwJumpAir = 45,               // beowulf.cpp
+};
+// SE's LMT event group 2 bits (se_events.inc): free0-2 (the moves' own marks), the motion speed windows
+enum SeBit : uint8_t { kSeFree0 = 0x12, kSeFree1 = 0x13, kSeFree2 = 0x14, kSeSpeed = 0x15, kSeSpeedWins = 0x16 };
+// setActionFall's gravity argument that means "the player's own" (pl_param[94]), and its jump types
+constexpr float kFallGravityParam = 1000000.0f;
+constexpr int kJumpNormal = 6, kJumpAtckAfter = 8;   // JUMP_TYPE_NORM / ATCK_AFTER
+// his registered effect ids (api->game->register_effect / player_fx_reg: SE's setEffectConst ids, ours where they clash)
+enum FxId : int {
+    kFxCutGlow = 7,        // the Judgement Cut charge's glow (effects.cpp; 7-11 end with the charge)
+    kFxCutCharged = 8,     // ... the charged glow on the sheath
+    kFxCutFlash = 11,      // ... the perfect-timing flash (ours)
+    kFxBeowulfGlow = 12,   // Beowulf's charge / dive / Kick 13 glow (SE 12)
+    kFxJce = 13,           // Judgement Cut End's effects on him: erased on an action change (slots.cpp set_action_upper)
+    kFxRoundTrip = 14,     // Force Edge's Round Trip charge glow (drive.cpp fe_charge_fx_update)
+    kFxDrive = 16,         // ... its Drive charge glow
+    kFxJceHalo = 17,       // JCE's ground halo (SE 11: 7-11 are the cut charge's, which holding melee for JCE starts)
+    kFxDtAura = 18,        // the Devil Trigger aura (SE 17)
+};
+
+struct SeWindow { uint16_t motion; uint8_t bit; uint16_t work; uint16_t from, to; };
 
 // ---- the tricks (V3 M3, Vibed/Vergil/v3_moves.md "M3 design"; SE uPlayerVergil::moveAct_AirTrick_*) ----
 // Changes from SE (the user, decision 4): the air trick needs no summoned sword stuck in the target; Trick Down needs no
 // Devil Trigger and is on lock-on + back + trick (style), not on a buffered jump in DT.
-// DX9 uPlayer fields (Dante layout): mDeltaTime +0x10, mPos +0x30, mVel.y +0xEC4, mAcc.y +0xED4, mMoveVel +0x1E1C,
-// mMoveAcc +0x1E20, mActLimit +0x1550 (bit 0: snap to the ground), mAtckId +0x1564, mRotate target / now +0x170C /
-// +0x1710, mBtnOn / mBtnTrg +0x140C / +0x1410 (0x10 lock-on held, 0x200 style), stick +0x1424 direction code (0 = at rest; 1 / 2 / 4 / 8 = up / down /
-// left / right on the pad) / +0x1420 world yaw, mYoyakuAtckId +0x1760, motion frame +0x348, cancel windows mMotCncl[8] +0x30C0 (0x2C each, mStat +4), the
-// cancel gate +0x1F50.
-namespace pf {
-constexpr uintptr_t kDelta = 0x10, kPos = 0x30, kVelY = 0xEC4, kAccY = 0xED4, kMoveVel = 0x1E1C, kMoveAcc = 0x1E20,
-                    kActLimit = 0x1550, kAction = 0x14F0, kPhase = 0x1504, kAtckId = 0x1564, kRotTarget = 0x170C,
-                    kRotNow = 0x1710, kBtnOn = 0x140C, kBtnTrg = 0x1410, kStickDir = 0x1424, kStickYaw = 0x1420, kJumpAng = 0x16C0,
-                    kYoyaku = 0x1760, kFrame = 0x348, kFrameEnd = 0x2A54, kMotCncl = 0x30C0, kCancelGate = 0x1F50;
-}
-
-struct SeWindow { uint16_t motion; uint8_t bit; uint16_t work; uint16_t from, to; };
 
 // rPlayerParamVergil::mAirTrick (SE chartbl\pl030param; Vibed/RE/pl030param_fields.json), as constants for now
 namespace trick {
@@ -217,11 +285,6 @@ constexpr int kActTrickForward = 47;
 constexpr float kFwdRange = 300.0f, kFwdFrame = 3.0f, kFwdSpeedMag = 0.6f;
 }
 
-// DX9 uPlayer fields the SE helpers below write (Vibed/Vergil/se_physics.md "field map")
-namespace pf2 {
-constexpr uintptr_t kActStat = 0x1554, kAtckIdOld = 0x1568, kRotIsMove = 0x1708, kRotMax = 0x1714, kJumpAtckCnt = 0x1E7D,
-                    kWJumpCnt = 0x1E7E, kMotionWord = 0x28A8, kPlParam = 0x1E9C;
-}
 
 // ---- Judgement Cut (V3 M4; SE uPlayerVergil::cDSlashCtrl, moveAtck_Yamato_(Air_)D_Slash_*, uPlVergilShell_DSlash) ----
 // SE drives the charge with LMT event group 2, which DX9 LMTs lack: src/se_events.inc (tools/make_se_events.py) has the
@@ -230,15 +293,15 @@ constexpr uintptr_t kActStat = 0x1554, kAtckIdOld = 0x1568, kRotIsMove = 0x1708,
 // cut (14 ground / 20 air); still holding at the just frame opens `work` frames for the just release (17 / 23), and a
 // release 1 frame early is buffered. Outside an attack (idle) a release needs 90 frames of charge. The cut spawns hits
 // while its motion's free0 (0x12) is on: each is a sphere at the target (Lv1: 100 cm) hitting at 10 / 15 frames (entry
-// 0, Collision\pl030Shl) and 20 (the finisher, entry 3), as uPlVergilShell_DSlash with LoopColCount 2. Not ported yet:
-// Concentration levels (V6: Lv2 / Lv3 = 250 / 420 cm, entries 1-2 / 4-5), SE's last-attacked target without a lock-on,
-// the charge / cut effects (effects later; the sounds are effects.cpp's / cut.cpp's), the air cuts' rise per air attack (mJumpAtckCnt).
+// 0, Collision\pl030Shl) and 20 (the finisher, entry 3), as uPlVergilShell_DSlash with LoopColCount 2. The charge's
+// effects and sounds are effects.cpp's, the cuts' cut.cpp's. Dropped with Concentration: its levels (Lv2 / Lv3 = 250 /
+// 420 cm, entries 1-2 / 4-5).
 namespace ds {
 constexpr float kTameSeqBegin = 25.0f, kJustReserve = 1.0f, kJustFrame = 4.0f, kTameLoop = 90.0f, kJustInterval = 60.0f,
                 kEffectTame = 5.0f;   // DSlash_EffectTameFrame: charge frames before the charge glow
 constexpr int kChainHold = 10;   // ours: ticks melee must be held at a cut's just frame for the chain (no mashing)
 constexpr float kMaxDistance = 2000.0f, kOffsetY = 150.0f, kOffsetZ = 500.0f;
-constexpr float kBeginCol = 10.0f, kLoopCol = 5.0f, kRadiusLv1 = 100.0f;
+constexpr float kBeginCol = 10.0f, kLoopCol = 5.0f;
 constexpr int kLoopColCount = 2;
 constexpr float kAirSpeedY = 6.0f, kAirGravity = -0.2f, kAirJrSpeedY = 4.0f, kAirJrGravity = -0.1f;
 constexpr float kAirComboAddSpeedY = -0.3f;          // mYamato.AirComboLoop_AddSpeedY
@@ -246,17 +309,12 @@ constexpr float kAirComboAddSpeedY = -0.3f;          // mYamato.AirComboLoop_Add
 // free2 (frame 2) instead of SE's fall gravity (pl_param[94], -1.5: from 3.5 m he hit the floor 20 ticks later at
 // 32 cm a tick, mid-motion); SE StingerAir's -0.5. The fall after the motion keeps the player's own gravity.
 constexpr float kAirEndGravity = -0.5f;
-constexpr int kCut1Count = 4, kJrCount = 0;          // DSlash1_Count / DSlashJR_Count: added to the air attack count
-constexpr uintptr_t kJumpAtckCnt = 0x1E7D;           // mJumpAtckCnt (DX9 byte)
+constexpr int kCut1Count = 4;                        // DSlash1_Count: added to the air attack count (DSlashJR_Count 0)
 constexpr uint32_t kIdCut = 14, kIdCutJr = 17, kIdAirCut = 20, kIdAirCutJr = 23;
 constexpr int kMotStart = 0x114, kMotCut = 0x115, kMotEnd = 0x116, kMotAirStart = 0x117, kMotAirCut = 0x118,
               kMotAirEnd = 0x119, kMotJr = 0x126, kMotAirJr = 0x127;
-constexpr uintptr_t kMotion = 0x28A8, kBtnRel = 0x1414;
-constexpr uint32_t kMelee = 0x1;
 }
 
-// 146 movePlayerBefore (SE uPlayerVergil 0x4E5C10): the Judgement Cut charge (cDSlashCtrl::update) and its shells, every
-// tick before checkBeforeAction (a release starts the cut that tick) and through hit stop (moveAction skips slot 153 then)
 // ---- the summoned swords (V4.3: the single sword; Vibed/Vergil/v4_summons.md) ----
 // SE uPlayerVergil::cSSwordCtrl (update 0x4F7970 from movePlayerBefore, checkShot 0x4F76F0 from checkBeforeAction) and
 // uPlVergilShell_SummonsSword (0x518D80: setPhase 0x518270, update 0x5189C0, hitMessage 0x517790) on dmc4_hook's shells.
@@ -264,8 +322,8 @@ constexpr uint32_t kMelee = 0x1;
 // next spot of SSword_Pos. The sword waits SSword_ShotFrame frames aiming at the lock-on (soft) target, then flies
 // straight; the hit that sticks is its only damage; stuck, it stays SSword_StabFrame frames (4 at most in one enemy).
 // Values: rPlayerParamVergil::mSSword (chartbl\pl030param; Vibed/RE/pl030param_fields.json) at sword level 2 (SE's skill
-// mSSwordLv; every skill is his). Sounds: swords.cpp. Not yet: effects (stand-ins wait for Albam's SE effects), the shot pose
-// (setPoseHold), Concentration, the DT mirrored shot, automatic mode.
+// mSSwordLv; every skill is his). Effects and sounds: swords.cpp. Not ported: the DT mirrored shot, automatic mode
+// (Concentration is dropped).
 namespace ss {
 constexpr int kLv = 2;
 constexpr float kPos[7][3] = {{-60, 200, 50}, {-110, 150, 50}, {-80, 100, 50}, {80, 100, 50}, {110, 120, 50},
@@ -280,15 +338,15 @@ constexpr const char* kModel = "model\\game\\wp045\\wp045_01";
 
 // ---- the formations (V4.5): SE createSSwordCircle / Gale / Assault / Rain and their shells ----
 // uPlVergilShell_SSwordCircle (0x514E60), _SSwordGale (0x515760), _SSwordAssault (0x5137B0), _SSwordRain (0x516BD0), at
-// sword level 2 (rPlayerParamVergil::mSSword*). Each costs 1000 of the Devil Trigger gauge (+0x1F24). Inputs (SE rows
+// sword level 2 (rPlayerParamVergil::mSSword*). Each costs 1000 of the Devil Trigger gauge (pf::kDtGauge). Inputs (SE rows
 // 58 / 61-64, attr 9, in the C_GUN window like the single sword; the commands' directions against the lock-on target):
 // Circle = the gun held 40 frames, stick at rest, or 60 frames with the lock-on and any direction; Gale = lock-on + back
-// + the gun held 20; Assault = lock-on + forward + the gun held 20; Rain = lock-on, back then forward (15 frames each)
-// and a gun press. Sounds: swords.cpp. Not yet: effects, Gale's stuck sword, the circle kept across room changes, Concentration.
+// + the gun held 20; Assault = lock-on + forward + the gun held 20; Rain = lock-on, back then forward within 15 frames,
+// and a gun press with the stick still forward within 8 frames of reaching it (ours, as Trick Forward's). A Doppelganger pays from its owner's gauge. formations.cpp. Not ported:
+// Gale's stuck sword, the circle kept across room changes.
 namespace fm {
 enum Kind : uint8_t { kNone = 0, kCircle = 1, kGale = 2, kAssault = 3, kRain = 4 };
 constexpr float kCost = 1000.0f;
-constexpr uintptr_t kGauge = 0x1F24;
 constexpr uint32_t kIdCircle = 78, kIdGale = 79, kIdAssault = 80, kIdRain = 81;   // SE's atckIds 'N' 'O' 'P' 'Q'
 constexpr const char* kModel = "model\\game\\wp045\\wp045";
 // Circle
@@ -318,8 +376,9 @@ constexpr int kRainNum = 24, kRainCol = 30, kRainAtk = 45, kRainPinAtk = 46;
 // 0x4F64F0; at most 5 on one target): a mark sticks to the target's centre, shows after 2-5 frames and, 25 frames on,
 // makes a 0-damage tag hit (Collision\pl030Shl group 16, entry 32). The impact motion (hand-off 0x88, motion 0x108) at
 // its free0 (frame 17: the MoveDef file's trigger) makes every mark hit (group 3, entry 6: 90 damage, slow 1.5 for 10
-// frames through sdk/HitSlow), then they go; leaving the combo first takes them away unimpacted. Not yet: effects
-// (ec130_01v4-6), the shakes, the air-trick timer it gives the target, DT Rapid Slash's IAI marks (V6).
+// frames through sdk/HitSlow), then they go; leaving the combo first takes them away unimpacted. Rapid Slash's marks
+// live here too (SE: DT only, IAI marks; ours in human form as well: no blade, a plain hit, entry 17). Not ported: the
+// shakes, the air-trick timer it gives the target.
 namespace cb {
 constexpr uint32_t kIdCombo = 7, kIdImpact = 0x88;
 constexpr int kMotCombo = 0x105, kMotImpact = 0x108;
@@ -333,6 +392,8 @@ constexpr int kHumanImpactAtk = 17;
 constexpr uint32_t kIdRapid = 28, kIdRapidDash = 0x82, kIdRapidEnd = 0x83, kIdRapidDt = 29, kIdRapidDtDash = 0x84,
                    kIdRapidDtEnd = 0x85;
 constexpr int kMotRapidEnd = 0x11E, kMotRapidDtEnd = 0x12A;
+constexpr uint8_t kNotInRapid = 2;   // VergilFields::rapid_melee outside DT Rapid Slash
+inline bool is_rapid_slash(uint32_t id) { return id == kIdRapid || id == kIdRapidDt || (id >= kIdRapidDash && id <= kIdRapidDtEnd); }
 // ours: the human end motion marks its hits up to this frame, as the DT end does (0x12A free0 10, frames 6-22)
 constexpr float kRapidEndMarkUntil = 22.0f;
 constexpr float kAppearMin = 2.0f, kAppearMax = 5.0f;   // mYamato params +500 / +502; x5 for the Rapid Slash marks
@@ -355,7 +416,7 @@ struct FormFields {
     float frame, timer, angle, radius, speed, dist, bob;
     float pos[3];      // Circle: unused; Assault: its spot in his frame; Rain: its place above the enemy
     float dir[3];
-    uint8_t kind, phase, index, count;
+    uint8_t kind, phase, index, form_pad;
     int8_t hits;
     uint8_t armed, pin;
     uint8_t shot_sound;   // Circle: the sword that also plays the release's whoosh on him when it shoots (SE mShotSound)
@@ -399,7 +460,7 @@ extern int g_mark_cls;
 
 // ---- helpers.cpp ----
 void clear_speed(void* pl);
-VergilFields* fields_of(void* pl);
+VergilFields* fields_of(void* pl);   // NULL unless pl is a Vergil (another plugin's class has fields too)
 float delta(void* pl);
 void face(void* pl, float yaw);
 float frame(void* pl);
@@ -412,13 +473,48 @@ void set_jump_stat(void* pl, bool set_ang);
 void set_land_stat(void* pl, bool fall_check);
 void snap(void* pl);
 void rotate_request(void* pl, float yaw, float max);
-bool lockon_yaw(void* pl, float* yaw);
+bool lockon_yaw(void* pl, float* yaw);        // asks getLockOnTarget: a move's start only
+bool held_lockon_yaw(void* pl, float* yaw);   // reads the held target: every-tick checks
+float pl_param(void* player, int index, float fallback);
 float fall_gravity(void* pl);
 void se_speed(void* pl, VergilFields* f);
 void set_atck_id(void* pl, uint32_t id);
 void init_jump_begin(void* pl, int type);
 void body_weight(void* pl, int32_t w);
-int se_free0(void* pl, VergilFields* f);
+// the coded moves' ticks: begin_tick ... window_crossed(bit) ... end_tick (helpers.cpp)
+void begin_tick(void* player, VergilFields* fields);
+const SeWindow* window_crossed(void* player, VergilFields* fields, uint8_t bit);
+void end_tick(void* player, VergilFields* fields);
+void restart_windows(VergilFields* fields);
+void se_turn(void* player);                                   // SE setLockOnTargetAngle at a move's start, with our grace
+void turn_grace_update(void* player, VergilFields* fields);   // ... every tick before the move's
+bool melee_held(void* player);
+bool gun_held(void* player);
+bool lock_held(void* player);
+bool pressed(void* player, uint32_t buttons);   // any of `buttons` (Button) pressed this tick
+bool no_change_pending(void* player);           // no weapon change under way
+bool turning(void* player);
+float& vel_y(void* player);
+float& acc_y(void* player);
+bool landed(void* player);
+bool in_action(void* player, int action);
+void play(void* player, int motion, uint32_t attr, float interp, float start = 0.0f, float speed = 1.0f);
+void fall_after_move(void* player, float speed_y);
+void footwork_or_fall(void* player, float interp);
+void start_attack(void* player, uint32_t id, void (*tick)(void*, uint32_t));
+float dist_xz(const float* from, const float* to);
+float length3(const float* vector);
+void offset_by_yaw(const float* origin, float yaw, const float* offset, float out[3]);
+const float* unit_pos(void* unit);
+uint32_t seed_for(void* player, uint32_t salt);
+// his unit not drawn (cUnit +4 UATTR_DRAW) while any reason holds: JCE hides him between its dash and its finish, the
+// Doppelganger is hidden while put away; each sets / clears its own bit and neither undoes the other
+enum HideReason : uint8_t { kHideJce = 1, kHidePutAway = 2 };
+void set_hidden(void* player, uint8_t reason, bool hidden);
+bool hidden_for(void* player, uint8_t reason);
+// a shell's one-shot sound at its place now (not following it: a sound following a unit keeps reading the unit, and a
+// shell can be deleted before the sound ends; 2026-12-13, the joint-follow crash), in his style bank
+void shell_sound_here(dmc4_shell shell, void* player, int id);
 bool alive_enemy(void* u);
 // his sounds (dmc4_hook API 22 players->sound; the banks of his character file's sound set): SE's cSECtrl::request /
 // stop (Vibed/RE/sound_use_vergil.md section 2). Banks: 0 core, 1 style. joint -1 = on the owner (NULL = him)
@@ -429,14 +525,22 @@ void stop_sound(void* player, int bank, int id);
 void play_loop_sound(void* player, int bank, int id, void* owner = nullptr, int joint = -1);
 void stop_loop_sound(void* player, int bank, int id);
 bool within(void* pl, const float* q, bool limit = true);
-uintptr_t lock_target(void* pl, int a, int b);
-void* lock_unit(uintptr_t t);
-float lock_length(uintptr_t t);
+// the game's lock-on pick (API 24 lockon_pick, getLockOnTarget): lock = the lock-on's target (false: only one already
+// held), soft = also the long-range soft target. It picks as it goes: a move's start, not every tick (lockon_current)
+struct LockPick {
+    void* unit = nullptr;
+    float point[3] = {};    // its lock-on point (game cm)
+    float distance = 0.0f;  // its distance to him (cm)
+    explicit operator bool() const { return unit != nullptr; }
+};
+LockPick lock_pick(void* player, bool lock, bool soft);
 uint32_t rnd_next(uint32_t& s);
 float rnd_unit(uint32_t& s);
 
 // ---- se_events.cpp ----
-const SeWindow* se_window(uint32_t motion, uint8_t bit, float frame, float from_frame = -1.0f);
+const SeWindow* se_window(uint32_t motion, uint8_t bit, float frame);   // the window holding `frame`
+// the first window that any frame in [since, frame] fell in (frames stepped over at high motion speed count)
+const SeWindow* se_window_since(uint32_t motion, uint8_t bit, float frame, float since);
 int se_work(uint32_t motion, uint8_t bit);
 float se_begin(uint32_t motion, uint8_t bit);
 
@@ -458,9 +562,10 @@ uint32_t fx_group(void* pl, uint32_t g);
 void doppel_input(void* pl, void*);
 void doppel_update(void* pl, VergilFields* f);
 bool is_clone(void* pl);
+void doppel_destroy(VergilFields* fields);   // plugin.cpp destroy: his clone goes with him
 bool clone_hidden(void* pl);
 void air_trick(void* pl);
-void trick_up(void* pl);
+void trick_up(void* pl);   // tricks.cpp (declared with doppel.cpp's for the slot table)
 void trick_down(void* pl, bool ground);
 void trick_side(void* pl);
 void trick_forward(void* pl);
@@ -478,25 +583,23 @@ void* cut_target(void* pl, VergilFields* f, uint32_t id);
 void* cut_place(void* pl, VergilFields* f, float out[3]);   // where a cut shell lands; the enemy it's on, if any
 void cut_shell_update(dmc4_shell s, void* fp, float dt);
 void cut_spawn(void* pl, VergilFields* f, bool just);
-void cut_hits_update(void*, VergilFields*);
-void cut_air_fall(void* pl, VergilFields* f, float fr, float prev);
 void cut_tick(void* pl, uint32_t id);
 bool cut_begin(void* pl, VergilFields* f);
 
 // ---- effects.cpp ----
-void motion_effects_update(void* pl, VergilFields* f);
-void ds_charge_fx_update(void* pl, VergilFields* f);   // the cut charge's glow and its perfect-timing cue, each tick   // his SE motion effects (slash trails), each tick
+void motion_effects_update(void* pl, VergilFields* f);   // his SE motion effects (slash trails), each tick
+void ds_charge_fx_update(void* pl, VergilFields* f);   // the cut charge's glow and its perfect-timing cue, each tick
 void shell_fx(dmc4_shell s, int id, bool follow, uint32_t group = 0);   // group 0 = the base variant
 void player_fx(void* pl, int id);
 
 // ---- swords.cpp ----
 void ss_spot(void* pl, int i, float out[3]);
 void sword_aim(dmc4_shell s, SwordFields* w);
+// a shell aimed at `point` (NULL: along his facing): direction out, the shell turned to it (swords.cpp)
+void shell_aim_at(dmc4_shell shell, void* player, const float* point, float direction[3]);
 void sword_update(dmc4_shell s, void* fp, float dt);
 void sword_hit(dmc4_shell s, void* fp, const dmc4_shell_hit* h);
 void sword_wall(dmc4_shell s, void* fp, const float*, const float*);
-bool gun_held(void* pl);
-bool lock_held(void* pl);
 float gauge(void* pl);
 void spend(void* pl);
 int forms(void* pl, uint8_t kind, dmc4_shell* out, int max);
@@ -507,7 +610,6 @@ void form_inputs(void* pl, VergilFields* f);
 // our Trick Forward's input (swords.cpp): back, then forward, then style while still forward and soon after
 bool trick_forward_ready(void* player, const VergilFields* fields);
 void trick_forward_used(VergilFields* fields);
-dmc4_shell form_spawn(void* pl, uint8_t kind, int index, int count, const float pos[3]);
 void form_create(void* pl, uint8_t kind);
 void circle_place(dmc4_shell s, FormFields* w);
 void circle_update(dmc4_shell s, FormFields* w, float dt);
@@ -528,7 +630,7 @@ void combob_on_hit(void* pl, void* enemy);
 // ---- slots.cpp ----
 int __fastcall battle_footwork(void*, void*);
 void __fastcall long_weapon_change(void* pl, void*);
-bool __fastcall wall_jump_begin(void* pl, void*);
+bool __fastcall double_jump_begin(void* pl, void*);   // slot 142 checkWJumpBegin: the double jump
 bool __fastcall jump_begin(void* pl, void*);
 bool __fastcall before_action(void* pl, void*);
 void __fastcall taunt(void* pl, void*);
@@ -548,29 +650,25 @@ constexpr const char* kForceEdgeVisionModel = "model\\game\\wp043\\wp043_v";
 void register_weapons();
 // Force Edge's coded moves (forceedge.cpp): ids as SE's (Lv2 where SE has two: all skills unlocked)
 namespace fe {
-constexpr uint32_t kIdHelm = 60, kIdHighTime = 61, kIdHighTimeJump = 62, kIdStinger = 68, kIdStingerAir = 70,
-                   kIdStingerDt = 72, kIdStingerAirDt = 74, kIdMillionStab = 0x86,
+constexpr uint32_t kIdFirst = 53, kIdLast = 76;   // his Force Edge attacks (SE's ids, MoveDef rows and coded moves)
+constexpr uint32_t kIdComboA1 = 53, kIdComboA3 = 55, kIdComboB1 = 56;
+constexpr uint32_t kIdHelm = 60, kIdHighTime = 61, kIdHighTimeJump = 62, kIdRoundTrip = 63, kIdRoundTripAir = 64,
+                   kIdStinger = 68, kIdStingerAir = 70, kIdStingerDt = 72, kIdStingerAirDt = 74, kIdDrive = 75,
+                   kIdOverDrive = 76, kIdMillionStab = 0x86,
                    kIdMillionStabEnd = 0x87;   // the A combo's Million Stab / its finish (MoveDef hand-offs)
+inline bool is_force_edge_attack(uint32_t id) { return id >= kIdFirst && id <= kIdLast; }
 }
 void register_force_edge();   // its rows and ticks (plugin init)
-// shared by the Force Edge ticks (forceedge.cpp): the lock-on turn, the SE event windows crossed since last tick
-void se_turn(void* pl, float max);
-void turn_grace_update(void* pl, VergilFields* f);
-void begin_tick(void* pl, VergilFields* f);
-int se_free(void* pl, VergilFields* f, uint8_t bit);
-void end_tick(void* pl, VergilFields* f);
 // Round Trip (roundtrip.cpp)
 void register_round_trip();
 void register_drive();
 void register_beowulf();   // Beowulf's rows and ticks (beowulf.cpp)
-void rising_dragon_tick(void* pl, uint32_t id);
-void divine_dragon_tick(void* pl, uint32_t id);
 void kick13_tick(void* pl, uint32_t id);
 void bw_jump_redirect(void* pl);   // beowulf.cpp: the Beowulf jump (actions 44 / 45)
 void bw_jump_begin(void* pl);
 void bw_jump_air(void* pl);
-void bw_damage_update(void* pl, VergilFields* f);
-void bw_uv_update(void* pl, VergilFields* f);   // beowulf.cpp: the gauntlets' glow scroll, every tick   // beowulf.cpp: the just release's x1.5, every tick
+void bw_damage_update(void* pl, VergilFields* f);   // beowulf.cpp: the just release's x1.5, every tick
+void bw_uv_update(void* pl, VergilFields* f);   // beowulf.cpp: the gauntlets' glow scroll, every tick
 void player_fx_joint(void* pl, int index, int joint, int id);   // effects.cpp: list 0x39 #index on a joint (id >= 0: registered)
 void player_fx_end(void* pl, int id);
 // effects.cpp: following him, registered under id (-1: not); ground = only the records of the ground's material
@@ -578,17 +676,25 @@ void player_fx_end(void* pl, int id);
 void player_fx_reg(void* pl, int index, int id, bool ground = false, uint32_t group = 0);
 void player_fx_kill(void* pl, int id);
 void player_fx_stay(void* pl, int index, const float* pos3, const float* quat4, int id, uint32_t group = 0);   // placed
-void unit_fx(void* unit, int index, uint32_t group = 0);
-void model_fx(void* pl, void* model, int index, int id, uint32_t group = 0);   // following a model of his   // following another unit (an enemy)
+void unit_fx(void* unit, int index, uint32_t group = 0);   // following another unit (an enemy)
+void model_fx(void* pl, void* model, int index, int id, uint32_t group = 0);   // following a model of his
 // Judgement Cut End (jce.cpp): its row, tick and shells; jce_start = SE's same-time push into it (drive.cpp)
 constexpr uint32_t kIdJce = 31;
-constexpr int kJceFxId = 13;   // its effects on him: erased on an action change (slots.cpp set_action_upper)
-// JCE's ground halo (SE id 11). Ours 17: 7-11 are the Judgement Cut charge's (effects.cpp kills 7-11 when the charge
-// display ends, and holding melee for JCE starts a charge: the halo died 25-40 frames in instead of looping to free0)
-constexpr int kJceHaloId = 17;
 void register_jce();
+
+// ---- DMC5 moves (dmc5.cpp: Void Slash's rift, the DMC5 moves' Judgement Cut windows and motion effects) ----
+constexpr int kEffectLine = 0x14;   // the effects' unit move line (effects.cpp, dmc5.cpp)
+struct Dmc5FxTrigger { uint16_t key; uint16_t frame; uint16_t work; };   // key = dmc5_motion_key's
+extern const SeWindow kDmc5Windows[];
+extern const int kDmc5WindowCount;
+extern const Dmc5FxTrigger kDmc5Fx[];
+extern const int kDmc5FxCount;
+uint32_t dmc5_motion_key(void* pl);   // a DMC5 move's key (by attack id) while he plays it, else motion_word
+void dmc5_update(void* pl, VergilFields* f);
+void register_dmc5();
 // hud.cpp: his SE HUD on Dante's cockpit (dmc4_hook API 20 api->hud; Vibed/Vergil/hud.md)
 void register_hud();
+void hud_forget(void* player);   // plugin.cpp destroy: drop the player's HUD state
 void jce_tick(void* pl, uint32_t id);
 void jce_show(void* pl, VergilFields* f);
 namespace bw {
@@ -596,17 +702,21 @@ constexpr uint32_t kIdLeftStraight = 0x20, kIdRightBody = 0x21, kIdHyakuretsu = 
                    kIdStarfall = 0x27, kIdStraight = 0x28, kIdKick13 = 0x29, kIdLunar = 0x2C, kIdLunarAir = 0x2D,
                    kIdLunarAirDt = 0x2E, kIdLunarDt = 0x2F, kIdRisingSun = 0x31, kIdRisingDragon = 0x32,
                    kIdDivine = 0x33, kIdDivineMax = 0x34;
-}   // Drive and Over Drive (drive.cpp)
-void same_time_push(void* pl, VergilFields* f);   // every tick: SE's style-while-melee-held push into Over Drive
-void round_trip_hold(bool vergil);                  // command 30's hold: 60 while a Vergil lives, else the game's 150
+}
+// Drive and Over Drive (drive.cpp)
+// every tick: style pressed with melee held: the Trick Up wind-up / trick-window pushes and SE's same-time pushes into
+// Over Drive, Kick 13 and Judgement Cut End
+void same_time_push(void* pl, VergilFields* f);
+bool over_drive_possible(void* player, const VergilFields* fields);   // Force Edge held, not thrown, landed, not in Drive / Over Drive
+// Round Trip's charge effects / sounds on the held sword (roundtrip.cpp; fe_charge_fx_update calls it)
+void round_trip_charge_fx_update(void* player, VergilFields* fields);
 void round_trip_update(void* pl, VergilFields* f);  // every tick: the thrown sword's clock and the recall
-bool trick_window_cancel(void* pl, VergilFields* f, int weapon);
 int held_weapon(void* pl);                          // the held short weapon's id (10 with a hook before API 16)
 void place_weapons(void* pl, VergilFields* f);      // each tick (slot 146): the Yamato, Force Edge, a change's effects
 void weapon_change(void* pl);                       // slot 147: the change buttons (SE's rules)
 void weapon_change_gate_off(void* pl);
 void* force_edge_model(void* pl);   // weapons.cpp: Force Edge's attached model, NULL if none
-void fe_charge_fx_update(void* pl, VergilFields* f);   // drive.cpp, each tick              // slot 146: the same on ticks the game skips slot 147
+void fe_charge_fx_update(void* pl, VergilFields* f);   // drive.cpp, each tick
 int battle_footwork_motion(void* pl);
 uint32_t weapon_motion(void* pl, uint32_t motion, void*);   // the class motion callback: idle / walk / runs / stance
 uint32_t body_parts_for(void* pl);

@@ -10,8 +10,9 @@
 //   0  motion 0x121 (bank 1 block 0x21), attribute 4, the ground snap, the lock-on turn, effect 0x1A on him
 //   1  free0: Zetto_CreateShellFrame (10) ticks later the main shell; free2: effect 0x58 (normal costume) on him;
 //      the motion's end: Zetto_WaitFrame (82) ticks of waiting, the enemies held Zetto_EnemyFixFrame (60) ticks on
-//   2  waiting, with the afterimages (setZanzouEffect: the normal costume's 0x63 / 0x65 / 0x67 at motion frame 96,
-//      0x64 / 0x66 / 0x68 at 89, 200 / 300 / 400 cm ahead of his hips); then motion 0x122
+//   2  waiting, with the afterimages (setZanzouEffect 0x4DC340, called every waiting tick: its two triples wait for
+//      0x121's frame 96 / 89, which the ended motion is past, so both go on the first tick; see afterimages); then
+//      motion 0x122
 //   3  past frame Zetto_CreateFinishShellFrame (108) of 0x122: every damage shell's impact, the first at once, the rest
 //      Zetto_FinishColFrame0-1 (5-25) ticks apart at random
 //   4  free2: effect 0x59; the motion's end: he turns round (cRotateCtrl::getInverse) and goes to footwork
@@ -20,17 +21,16 @@
 // Zetto_EffectBoxRange (10 m x 5 m) around it. Each enemy it touches gets a damage shell (uPlVergilShell_ZettoDamage) at
 // the hit, following the enemy's centre: after BeginColFrame0-1 (20-30) ticks effect 0x42 on it and LoopColCount (4) hits
 // of group 5 (a 5 cm sphere) entry 8 (135) every LoopColFrame (5); at the hold, entry 11 (the hold) for 30; at its
-// impact, entry 12 (1100) for 30 and effect 0x20 on the enemy, then it ends.
+// impact, entry 12 (1100) for 30 and effect 0x20 on the enemy, then it ends. Leaving the move before its impact ends
+// them (jce_show).
 // SE's setShellCollision(atk entry, col group, ...) puts the entry first; the hook's set_collision takes the group first.
-// Not ported: the hold's freeze (SE's ATKX slow rate has no DX9 reader), effect 0x42 ending at the impact (it fades
-// with its shell 30 ticks later), sounds (V7), the DT / costume variants of the effects.
+// Left out: the hold's freeze (SE's ATKX slow rate has no DX9 reader), effect 0x42 ending at the impact (it fades with its
+// shell 30 ticks later), the DT / costume variants of the effects. Its sounds are the motions' (rMotionSe) and slots.cpp's
+// action_change_sounds (SE setActionUpperBdy's key-off and voice stop).
 #include "vergil.hpp"
-
-#include <cmath>
 
 namespace {
 
-constexpr float kTurn = 0.41887903f;   // setLockOnTargetAngle's 24 degrees a tick
 constexpr uint32_t kMotionStart = 0x121, kMotionFinish = 0x122;
 // rPlayerParamVergil::mYamato (chartbl\pl030param; Vibed/RE/pl030param_fields.json)
 constexpr float kWaitFrame = 82.0f, kCreateShellFrame = 10.0f, kEnemyFixFrame = 60.0f, kFinishFrame = 108.0f;
@@ -38,23 +38,31 @@ constexpr float kBeginCol0 = 20.0f, kBeginCol1 = 30.0f, kLoopColFrame = 5.0f, kF
 constexpr int kLoopColCount = 4;
 constexpr float kBoxRange[3] = {1000.0f, 0.0f, 500.0f};
 constexpr float kShellLife = 60.0f;
+// setZanzouEffect's frames of 0x121 and its distances (cm)
+constexpr float kAfterimageFrameFirst = 96.0f, kAfterimageFrameSecond = 89.0f;
 // its effects' variant (getEffectGroupFlag: 1 << (charge x 10 + Concentration + 3 x DT), bit 31 = the normal costume):
 // SE needs max Concentration for the move (etc 18), so its effects play that variant (Concentration 2); with the base
 // one (bit 0) most of the afterimage lines were off (the user, 2026-12-06: "no after images")
 constexpr uint32_t kGroup = 0x80000004u;
-// he vanishes at 0x121's end: its dash runs on frames 80-97 (the hips 3 m forward, no root motion); his hurt / push
-// slots go off at 78, and hiding him there cut the dash (the user, 2026-12-06: "he disappears too early before the dash
-// ends")
 // Collision\pl030Shl groups / pl030Shl.atk entries
 constexpr int kGroupArea = 4, kGroupEnemy = 5, kAtkFind = 7, kAtkSlash = 8, kAtkHold = 11, kAtkImpact = 12;
+// the hold's and the impact's collision time (ticks)
+constexpr float kHoldTime = 30.0f, kImpactTime = 30.0f;
+// jce_flags bits
+constexpr uint8_t kFlagFree0 = 1, kFlagAreaMade = 2, kFlagHeld = 4, kFlagFree2Fx = 8, kFlagAfterimage1 = 0x10,
+                  kFlagAfterimage2 = 0x20;
+// seed_for salts (one per random draw site)
+constexpr uint32_t kSaltImpact = 0x4A43E101u, kSaltBegin = 0x4A43E200u, kSaltSlashFx = 0x4A43E301u;
+// list 0x39 effects
+constexpr int kFxHalo = 0x1A, kFxFree2 = 0x58, kFxFinishFree2 = 0x59, kFxSlash = 0x1E, kFxEnemySlash = 0x42,
+              kFxEnemyImpact = 0x20;
 
 // the row (SE row 0, etc 18 dropped for testing): attr, id, level, command kind, command, weapon, style, etc, as, cancel
-const uint32_t kRow[14] = {2, kIdJce, 7, 1, 0x51, 0xA, 0xFFFFFFFF, 0, 1, 0x03000001, 0, 0, 0, 0};
+const uint32_t kRow[14] = {2, kIdJce, 7, 1, 0x51, wp::kYamato, 0xFFFFFFFF, 0, 1, 0x03000001, 0, 0, 0, 0};
 
 int g_area_cls = -1, g_dmg_cls = -1;
 
-uint32_t g_seed = 0x2545F491u;
-float rnd(float lo, float hi) { return lo + rnd_unit(g_seed) * (hi - lo); }
+float random_range(uint32_t& seed, float low, float high) { return low + rnd_unit(seed) * (high - low); }
 
 // ---- the per-enemy damage shell ----
 enum DmgPhase : uint8_t { kWait = 1, kSlash, kHold, kImpactWait, kImpact };
@@ -67,50 +75,50 @@ struct DmgFields {
     uint8_t pad[2];
 };
 
-void dmg_impact_now(dmc4_shell s, DmgFields* d) {
-    api->shells->set_collision(s, kGroupEnemy, kAtkImpact, 30.0f, 0);
-    if (alive_enemy(d->target)) unit_fx(d->target, 0x20, kGroup);
-    d->frame = 30.0f;
-    d->phase = kImpact;
+void dmg_impact_now(dmc4_shell shell, DmgFields* damage) {
+    api->shells->set_collision(shell, kGroupEnemy, kAtkImpact, kImpactTime, 0);
+    if (alive_enemy(damage->target)) unit_fx(damage->target, kFxEnemyImpact, kGroup);
+    damage->frame = kImpactTime;
+    damage->phase = kImpact;
 }
 
-void dmg_update(dmc4_shell s, void* fp, float dt) {
-    auto* d = static_cast<DmgFields*>(fp);
-    if (d->target && alive_enemy(d->target)) {   // SE: the target's centre (a breakable stays where it was hit)
-        float c[3];
-        api->game->center(d->target, c);
-        api->shells->set_pos(s, c);
+void dmg_update(dmc4_shell shell, void* shell_fields, float dt) {
+    auto* damage = static_cast<DmgFields*>(shell_fields);
+    if (damage->target && alive_enemy(damage->target)) {   // SE: the target's centre (a breakable stays where it was hit)
+        float center[3];
+        api->game->center(damage->target, center);
+        api->shells->set_pos(shell, center);
     } else {
-        d->target = nullptr;
-        api->shells->set_pos(s, d->hit_pos);
+        damage->target = nullptr;
+        api->shells->set_pos(shell, damage->hit_pos);
     }
-    switch (d->phase) {
+    switch (damage->phase) {
     case kWait:
-        d->frame -= dt;
-        if (d->frame <= 0.0f) {
-            d->col_count = kLoopColCount;
-            d->frame = 0.0f;
-            shell_fx(s, 0x42, true, kGroup);
-            d->phase = kSlash;
+        damage->frame -= dt;
+        if (damage->frame <= 0.0f) {
+            damage->col_count = kLoopColCount;
+            damage->frame = 0.0f;
+            shell_fx(shell, kFxEnemySlash, true, kGroup);
+            damage->phase = kSlash;
         }
         break;
     case kSlash:
-        if (d->col_count > 0) {
-            d->frame -= dt;
-            if (d->frame <= 0.0f) {
-                d->frame = kLoopColFrame;
-                --d->col_count;
-                api->shells->set_collision(s, kGroupEnemy, kAtkSlash, kLoopColFrame, 0);
+        if (damage->col_count > 0) {
+            damage->frame -= dt;
+            if (damage->frame <= 0.0f) {
+                damage->frame = kLoopColFrame;
+                --damage->col_count;
+                api->shells->set_collision(shell, kGroupEnemy, kAtkSlash, kLoopColFrame, 0);
             }
         }
         break;
     case kImpactWait:
-        d->frame -= dt;
-        if (d->frame <= 0.0f) dmg_impact_now(s, d);
+        damage->frame -= dt;
+        if (damage->frame <= 0.0f) dmg_impact_now(shell, damage);
         break;
     case kImpact:
-        d->frame -= dt;
-        if (d->frame <= 0.0f) api->shells->end(s);
+        damage->frame -= dt;
+        if (damage->frame <= 0.0f) api->shells->end(shell);
         break;
     default:
         break;
@@ -118,31 +126,32 @@ void dmg_update(dmc4_shell s, void* fp, float dt) {
 }
 
 // impactShell_DlashZetsuFixDamage: every damage shell of his holds its enemy
-void hold_all(void* pl) {
-    dmc4_shell list[32];
-    const int n = api->shells->list(g_dmg_cls, pl, list, 32);
-    for (int i = 0; i < n; ++i) {
-        auto* d = static_cast<DmgFields*>(api->shells->fields(list[i]));
-        if (!d) continue;
-        api->shells->set_collision(list[i], kGroupEnemy, kAtkHold, 30.0f, 0);
-        d->phase = kHold;
+void hold_all(void* player) {
+    dmc4_shell shells[32];
+    const int count = api->shells->list(g_dmg_cls, player, shells, 32);
+    for (int index = 0; index < count; ++index) {
+        auto* damage = static_cast<DmgFields*>(api->shells->fields(shells[index]));
+        if (!damage) continue;
+        api->shells->set_collision(shells[index], kGroupEnemy, kAtkHold, kHoldTime, 0);
+        damage->phase = kHold;
     }
 }
 // impactShell_DlashZetsuImpactDamage: the first at once, each next one 5-25 ticks after the start at random
-void impact_all(void* pl) {
-    dmc4_shell list[32];
-    const int n = api->shells->list(g_dmg_cls, pl, list, 32);
+void impact_all(void* player) {
+    dmc4_shell shells[32];
+    const int count = api->shells->list(g_dmg_cls, player, shells, 32);
+    uint32_t seed = seed_for(player, kSaltImpact);
     float wait = 0.0f;
-    for (int i = 0; i < n; ++i) {
-        auto* d = static_cast<DmgFields*>(api->shells->fields(list[i]));
-        if (!d) continue;
+    for (int index = 0; index < count; ++index) {
+        auto* damage = static_cast<DmgFields*>(api->shells->fields(shells[index]));
+        if (!damage) continue;
         if (wait > 0.0f) {
-            d->frame = wait;
-            d->phase = kImpactWait;
+            damage->frame = wait;
+            damage->phase = kImpactWait;
         } else {
-            dmg_impact_now(list[i], d);
+            dmg_impact_now(shells[index], damage);
         }
-        wait = rnd(kFinishCol0, kFinishCol1);
+        wait = random_range(seed, kFinishCol0, kFinishCol1);
     }
 }
 
@@ -153,97 +162,113 @@ struct AreaFields {
     uint8_t pad[3];
 };
 
-void area_update(dmc4_shell s, void* fp, float dt) {
-    auto* a = static_cast<AreaFields*>(fp);
-    if (!a->fx_done) {   // SE: one 0x1E (Zetto_EffectFrame 1) at a random point of the box, turned with him
-        a->fx_done = 1;
-        void* pl = api->shells->owner(s);
-        float p[3];
-        api->shells->get_pos(s, p);
-        if (pl) {
-            const float yaw = at<float>(pl, pf::kRotNow), c = std::cos(yaw), sn = std::sin(yaw);
-            const float x = (rnd_unit(g_seed) - 0.5f) * kBoxRange[0], y = (rnd_unit(g_seed) - 0.5f) * kBoxRange[1],
-                        z = (rnd_unit(g_seed) - 0.5f) * kBoxRange[2];
-            const float pos[3] = {p[0] + x * c + z * sn, p[1] + y, p[2] - x * sn + z * c};
-            const float q[4] = {0.0f, std::sin(yaw * 0.5f), 0.0f, std::cos(yaw * 0.5f)};
-            player_fx_stay(pl, 0x1E, pos, q, -1, kGroup);
+void area_update(dmc4_shell shell, void* shell_fields, float dt) {
+    auto* area = static_cast<AreaFields*>(shell_fields);
+    if (!area->fx_done) {   // SE: one 0x1E (Zetto_EffectFrame 1) at a random point of the box, turned with him
+        area->fx_done = 1;
+        void* player = api->shells->owner(shell);
+        float shell_pos[3];
+        api->shells->get_pos(shell, shell_pos);
+        if (player) {
+            uint32_t seed = seed_for(player, kSaltSlashFx);
+            const float offset[3] = {(rnd_unit(seed) - 0.5f) * kBoxRange[0], (rnd_unit(seed) - 0.5f) * kBoxRange[1],
+                                     (rnd_unit(seed) - 0.5f) * kBoxRange[2]};
+            const float yaw = at<float>(player, pf::kRotNow);
+            float position[3];
+            offset_by_yaw(shell_pos, yaw, offset, position);
+            const float quat[4] = {0.0f, std::sin(yaw * 0.5f), 0.0f, std::cos(yaw * 0.5f)};
+            player_fx_stay(player, kFxSlash, position, quat, -1, kGroup);
         }
     }
-    a->age += dt;
-    if (a->age > kShellLife) api->shells->end(s);
+    area->age += dt;
+    if (area->age > kShellLife) api->shells->end(shell);
 }
 
-void area_hit(dmc4_shell s, void*, const dmc4_shell_hit* hit) {
+void area_hit(dmc4_shell shell, void*, const dmc4_shell_hit* hit) {
     if (!hit || !hit->victim) return;
-    void* pl = api->shells->owner(s);
-    if (!pl) return;
-    dmc4_shell list[32];   // one damage shell per enemy
-    const int n = api->shells->list(g_dmg_cls, pl, list, 32);
-    for (int i = 0; i < n; ++i) {
-        const auto* d = static_cast<DmgFields*>(api->shells->fields(list[i]));
-        if (d && d->target == hit->victim) return;
+    void* player = api->shells->owner(shell);
+    if (!player) return;
+    dmc4_shell shells[32];   // one damage shell per enemy
+    const int count = api->shells->list(g_dmg_cls, player, shells, 32);
+    for (int index = 0; index < count; ++index) {
+        const auto* damage = static_cast<DmgFields*>(api->shells->fields(shells[index]));
+        if (damage && damage->target == hit->victim) return;
     }
-    const dmc4_shell ds = api->shells->spawn(g_dmg_cls, pl, hit->pos, 0.0f);
-    if (auto* d = static_cast<DmgFields*>(api->shells->fields(ds))) {
-        d->target = hit->victim;
-        d->hit_pos[0] = hit->pos[0];
-        d->hit_pos[1] = hit->pos[1];
-        d->hit_pos[2] = hit->pos[2];
-        d->frame = rnd(kBeginCol0, kBeginCol1);
-        d->phase = kWait;
+    const dmc4_shell damage_shell = api->shells->spawn(g_dmg_cls, player, hit->pos, 0.0f);
+    if (auto* damage = static_cast<DmgFields*>(api->shells->fields(damage_shell))) {
+        damage->target = hit->victim;
+        std::memcpy(damage->hit_pos, hit->pos, sizeof damage->hit_pos);
+        // its own seed: the frame, him, and how many he has (several enemies are found on one tick)
+        uint32_t seed = seed_for(player, kSaltBegin + (uint32_t)count);
+        damage->frame = random_range(seed, kBeginCol0, kBeginCol1);
+        damage->phase = kWait;
     }
 }
 
-void make_area(void* pl) {
-    const float* p = &at<float>(pl, pf::kPos);
-    const dmc4_shell s = api->shells->spawn(g_area_cls, pl, p, at<float>(pl, pf::kRotNow));
-    if (s) api->shells->set_collision(s, kGroupArea, kAtkFind, kShellLife, 1);
+void make_area(void* player) {
+    const dmc4_shell shell = api->shells->spawn(g_area_cls, player, unit_pos(player), at<float>(player, pf::kRotNow));
+    if (shell) api->shells->set_collision(shell, kGroupArea, kAtkFind, kShellLife, 1);
 }
 
-// setZanzouEffect (normal costume): the afterimages ahead of his hips, turned with him
-void afterimages(void* pl, VergilFields* f) {
-    const float fr = frame(pl);
-    const bool first = !(f->jce_flags & 0x10) && fr >= 96.0f, second = !(f->jce_flags & 0x20) && fr >= 89.0f;
+// setZanzouEffect (normal costume): the afterimages, turned with him. SE places them at joint 0's world position plus
+// 200 / 300 / 400 cm along the world z axis (not along his facing; uEffect::setParam -> setQuatPos takes a world
+// position), each turned by his mQuat: 0x63 and 0x67 at +200, 0x65 at +300, 0x64 and 0x66 at +400, 0x68 at the joint.
+// Ours takes his centre and puts the distances ahead of him (kept: a placement change needs a look in the game)
+void afterimages(void* player, VergilFields* fields) {
+    const float motion_frame = frame(player);
+    const bool first = !(fields->jce_flags & kFlagAfterimage1) && motion_frame >= kAfterimageFrameFirst;
+    const bool second = !(fields->jce_flags & kFlagAfterimage2) && motion_frame >= kAfterimageFrameSecond;
     if (!first && !second) return;
-    const float yaw = at<float>(pl, pf::kRotNow), sn = std::sin(yaw), c = std::cos(yaw);
+    const float yaw = at<float>(player, pf::kRotNow);
     float hips[3];
-    api->game->center(pl, hips);
-    const float q[4] = {0.0f, std::sin(yaw * 0.5f), 0.0f, std::cos(yaw * 0.5f)};
-    auto ahead = [&](float d, float* out) { out[0] = hips[0] + sn * d; out[1] = hips[1]; out[2] = hips[2] + c * d; };
-    float p200[3], p300[3], p400[3];
-    ahead(200.0f, p200);
-    ahead(300.0f, p300);
-    ahead(400.0f, p400);
+    api->game->center(player, hips);
+    const float quat[4] = {0.0f, std::sin(yaw * 0.5f), 0.0f, std::cos(yaw * 0.5f)};
+    auto ahead = [&](float distance, float* out) {
+        const float offset[3] = {0.0f, 0.0f, distance};
+        offset_by_yaw(hips, yaw, offset, out);
+    };
+    float at_200[3], at_300[3], at_400[3];
+    ahead(200.0f, at_200);
+    ahead(300.0f, at_300);
+    ahead(400.0f, at_400);
     if (first) {
-        f->jce_flags |= 0x10;
-        player_fx_stay(pl, 0x63, p200, q, kJceFxId, kGroup);
-        player_fx_stay(pl, 0x65, p300, q, kJceFxId, kGroup);
-        player_fx_stay(pl, 0x67, p200, q, kJceFxId, kGroup);
+        fields->jce_flags |= kFlagAfterimage1;
+        player_fx_stay(player, 0x63, at_200, quat, kFxJce, kGroup);
+        player_fx_stay(player, 0x65, at_300, quat, kFxJce, kGroup);
+        player_fx_stay(player, 0x67, at_200, quat, kFxJce, kGroup);
     }
     if (second) {
-        f->jce_flags |= 0x20;
-        player_fx_stay(pl, 0x64, p400, q, kJceFxId, kGroup);
-        player_fx_stay(pl, 0x66, p400, q, kJceFxId, kGroup);
-        player_fx_stay(pl, 0x68, hips, q, kJceFxId, kGroup);
+        fields->jce_flags |= kFlagAfterimage2;
+        player_fx_stay(player, 0x64, at_400, quat, kFxJce, kGroup);
+        player_fx_stay(player, 0x66, at_400, quat, kFxJce, kGroup);
+        player_fx_stay(player, 0x68, hips, quat, kFxJce, kGroup);
     }
 }
 
-// his unit's UATTR_DRAW (cUnit +4, bit 11; sdk/cUnit.hpp): off = he isn't drawn
-void set_drawn(void* pl, VergilFields* f, bool drawn) {
-    uint32_t& w = at<uint32_t>(pl, 4);
-    if (drawn) {
-        if (f->jce_hidden) w |= 0x800u;
-        f->jce_hidden = 0;
-    } else if (!f->jce_hidden) {
-        w &= ~0x800u;
-        f->jce_hidden = 1;
+// the move was left before its impact: its main shell (it would find more enemies) and the damage shells not impacted
+// yet go. SE kills every damage shell when an action change leaves attack 31 (notifyShell_DSlashZetsuKill 0x4F6BA0 from
+// setActionUpperBdy), impacted ones too; ours keeps the impacts (the normal end's footwork comes while they play). Before
+// this, shells left in their slash / hold stayed until the room changed, and a later JCE's area_hit skipped their enemies
+void end_unimpacted_shells(void* player) {
+    dmc4_shell shells[32];
+    int count = g_area_cls >= 0 ? api->shells->list(g_area_cls, player, shells, 32) : 0;
+    for (int index = 0; index < count; ++index) api->shells->end(shells[index]);
+    count = g_dmg_cls >= 0 ? api->shells->list(g_dmg_cls, player, shells, 32) : 0;
+    for (int index = 0; index < count; ++index) {
+        const auto* damage = static_cast<DmgFields*>(api->shells->fields(shells[index]));
+        if (damage && (damage->phase == kWait || damage->phase == kSlash || damage->phase == kHold))
+            api->shells->end(shells[index]);
     }
 }
 
 } // namespace
 
-// an action change while he is hidden (a cancel, a hit) shows him again (slots.cpp set_action_upper)
-void jce_show(void* pl, VergilFields* f) { set_drawn(pl, f, true); }
+// every action change (slots.cpp set_action_upper) ends the move: he is shown again (from JCE's side only: a put-away
+// clone stays hidden) and the shells of a move left before its impact go
+void jce_show(void* pl, VergilFields*) {
+    set_hidden(pl, kHideJce, false);
+    end_unimpacted_shells(pl);
+}
 
 void jce_tick(void* pl, uint32_t) {
     VergilFields* f = fields_of(pl);
@@ -253,33 +278,36 @@ void jce_tick(void* pl, uint32_t) {
     switch (phase) {
     case 0:
         snap(pl);
-        api->players->set_motion(pl, kMotionStart, 4, 3.0f, 0.0f, 1.0f);   // SE: requestSetMotion + attribute 4
+        play(pl, kMotionStart, 4, 3.0f);   // SE: requestSetMotion + attribute 4
         clear_speed(pl);
-        se_turn(pl, kTurn);
+        se_turn(pl);
         open_cancels(pl);
         f->jce_flags = 0;
-        set_drawn(pl, f, true);
+        set_hidden(pl, kHideJce, false);
         f->jce_timer2 = 0.0f;
         f->timer0 = f->timer1 = 0.0f;
-        // the ground halo: SE id 11, killEffectId(11) at free0 (ours kJceHaloId); SE passes the ground's material
+        // the ground halo: SE id 11, killEffectId(11) at free0 (ours kFxJceHalo); SE passes the ground's material
         // (getEfctMtrlFlg), which picks one of its surface variants (records 49 / 50, 63 / 64)
-        player_fx_reg(pl, 0x1A, kJceHaloId, true, kGroup);
+        player_fx_reg(pl, kFxHalo, kFxJceHalo, true, kGroup);
         ++phase;
         break;
     case 1:
-        if (!(f->jce_flags & 1) && se_free(pl, f, 0x12)) {
+        if (!(f->jce_flags & kFlagFree0) && window_crossed(pl, f, kSeFree0)) {
             f->timer1 = kCreateShellFrame;
-            f->jce_flags |= 1;
+            f->jce_flags |= kFlagFree0;
             // SE killEffectId(11) ends the ground halo (0x1A) at once; ours lets it fade (the user, 2026-12-06: it "ends too
             // abruptly")
-            player_fx_end(pl, kJceHaloId);
+            player_fx_end(pl, kFxJceHalo);
         }
-        if (!(f->jce_flags & 8) && se_free(pl, f, 0x14)) {
-            player_fx_reg(pl, 0x58, kJceFxId, false, kGroup);
-            f->jce_flags |= 8;
+        if (!(f->jce_flags & kFlagFree2Fx) && window_crossed(pl, f, kSeFree2)) {
+            player_fx_reg(pl, kFxFree2, kFxJce, false, kGroup);
+            f->jce_flags |= kFlagFree2Fx;
         }
         if (motion_end(pl)) {
-            set_drawn(pl, f, false);   // ours: SE hides him by a means not found yet
+            // ours: SE hides him by a means not found yet. At 0x121's end: its dash runs on frames 80-97 (the hips 3 m
+            // forward, no root motion); his hurt / push slots go off at 78, and hiding him there cut the dash (the user,
+            // 2026-12-06: "he disappears too early before the dash ends")
+            set_hidden(pl, kHideJce, true);
             f->timer0 = kWaitFrame;
             f->jce_timer2 = kEnemyFixFrame;
             ++phase;
@@ -289,9 +317,9 @@ void jce_tick(void* pl, uint32_t) {
         f->timer0 -= delta(pl);
         afterimages(pl, f);
         if (f->timer0 <= 0.0f) {
-            api->players->set_motion(pl, kMotionFinish, 4, 3.0f, 0.0f, 1.0f);
-            set_drawn(pl, f, true);
-            f->jce_flags &= ~8u;
+            play(pl, kMotionFinish, 4, 3.0f);
+            set_hidden(pl, kHideJce, false);
+            f->jce_flags &= ~kFlagFree2Fx;
             ++phase;
         }
         break;
@@ -302,13 +330,12 @@ void jce_tick(void* pl, uint32_t) {
         }
         [[fallthrough]];
     case 4:
-        if (!(f->jce_flags & 8) && se_free(pl, f, 0x14)) {
-            player_fx_reg(pl, 0x59, kJceFxId, false, kGroup);
-            f->jce_flags |= 8;
+        if (!(f->jce_flags & kFlagFree2Fx) && window_crossed(pl, f, kSeFree2)) {
+            player_fx_reg(pl, kFxFinishFree2, kFxJce, false, kGroup);
+            f->jce_flags |= kFlagFree2Fx;
         }
         if (motion_end(pl)) {
-            const float back = at<float>(pl, pf::kRotNow) + 3.14159265f;
-            face(pl, std::atan2(std::sin(back), std::cos(back)));
+            face(pl, back_yaw(pl));   // cRotateCtrl::getInverse
             api->players->set_action_footwork(pl, 0.0f, 1);
             end_tick(pl, f);
             return;
@@ -318,18 +345,18 @@ void jce_tick(void* pl, uint32_t) {
         break;
     }
     // the main shell, Zetto_CreateShellFrame ticks after free0
-    if ((f->jce_flags & 1) && !(f->jce_flags & 2)) {
+    if ((f->jce_flags & kFlagFree0) && !(f->jce_flags & kFlagAreaMade)) {
         f->timer1 -= delta(pl);
         if (f->timer1 <= 0.0f) {
             make_area(pl);
-            f->jce_flags |= 2;
+            f->jce_flags |= kFlagAreaMade;
         }
     }
     // the hold, Zetto_EnemyFixFrame ticks after the first motion's end
     if (f->jce_timer2 > 0.0f) {
         f->jce_timer2 -= delta(pl);
-        if (f->jce_timer2 <= 0.0f && !(f->jce_flags & 4)) {
-            f->jce_flags |= 4;
+        if (f->jce_timer2 <= 0.0f && !(f->jce_flags & kFlagHeld)) {
+            f->jce_flags |= kFlagHeld;
             hold_all(pl);
         }
     }
@@ -346,11 +373,11 @@ void register_jce() {
     area.update = area_update;
     area.hit = area_hit;
     g_area_cls = api->shells->register_class(self, &area);
-    dmc4_shell_class dmg = {};
-    dmg.size = sizeof dmg;
-    dmg.name = "DSlashZetsuDamage";
-    dmg.fields_size = sizeof(DmgFields);
-    dmg.update = dmg_update;
-    g_dmg_cls = api->shells->register_class(self, &dmg);
+    dmc4_shell_class damage = {};
+    damage.size = sizeof damage;
+    damage.name = "DSlashZetsuDamage";
+    damage.fields_size = sizeof(DmgFields);
+    damage.update = dmg_update;
+    g_dmg_cls = api->shells->register_class(self, &damage);
     if (g_area_cls < 0 || g_dmg_cls < 0) api->log(self, DMC4_LOG_ERROR, "Judgement Cut End's shell classes didn't register");
 }

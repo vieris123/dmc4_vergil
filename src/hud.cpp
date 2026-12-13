@@ -85,6 +85,9 @@ constexpr float kSeToHud = 2.0f / 3.0f;              // SE's 1080p GUI units -> 
 // SE moveShake: y = file y + offset, -a, +a, 0 a cycle; a = 9, then 3 less a cycle (at least 5); 5 cycles (SE units)
 constexpr int kShakeCycles = 5, kShakeStart = 9, kShakeStep = 3, kShakeMin = 5;
 constexpr int kWeaponChangeSound = 63;
+constexpr int kCarouselWeapons = 3;                  // the carousel's weapons, by id from wp::kYamato (Yamato, Beowulf, Force Edge)
+constexpr int kGoldClips = (int)(sizeof kClipGold / sizeof kClipGold[0]);   // GOLD_ORB_000 (none) and up
+// Every counter here steps once a tick (hud_tick runs once per cockpit update), not by the delta: SE's flows count frames.
 
 struct Values {
     float disp, spr;
@@ -95,6 +98,7 @@ struct Values {
 
 struct HudState {
     void* player = nullptr;
+    uint32_t last_tick = 0;   // g_hud_ticks when this player's HUD last ticked: the stalest entry is the one reused
     float green_shown = -1.0f, red_shown = -1.0f, last_hp = -1.0f;
     int heal_flash_ticks = 0;
     int shake_tick = -1;   // the HP shake's tick, -1 = still
@@ -104,22 +108,30 @@ struct HudState {
     int emblem_state = -1;
     float emblem_ticks = 0.0f, burst_ticks = -1.0f;
 };
+// one per player with his HUD (players 1 / 2; hud_forget frees a destroyed player's)
 HudState g_states[4];
+uint32_t g_hud_ticks = 0;
 
+// the player's HUD state: his own, else a free one, else the one ticked longest ago (a player gone without hud_forget),
+// so two players ticking every frame never share one
 HudState& state_of(void* player) {
+    ++g_hud_ticks;
+    HudState* reuse = nullptr;
     for (HudState& hud_state : g_states) {
-        if (hud_state.player == player) return hud_state;
-    }
-    for (HudState& hud_state : g_states) {
-        if (!hud_state.player) {
-            hud_state = HudState{};
-            hud_state.player = player;
+        if (hud_state.player == player) {
+            hud_state.last_tick = g_hud_ticks;
             return hud_state;
         }
+        if (!hud_state.player) {
+            if (!reuse || reuse->player) reuse = &hud_state;
+        } else if (!reuse || (reuse->player && g_hud_ticks - hud_state.last_tick > g_hud_ticks - reuse->last_tick)) {
+            reuse = &hud_state;
+        }
     }
-    g_states[0] = HudState{};
-    g_states[0].player = player;
-    return g_states[0];
+    *reuse = HudState{};
+    reuse->player = player;
+    reuse->last_tick = g_hud_ticks;
+    return *reuse;
 }
 
 void play_keys(const Key* keys, int count, float frame, float out[4]) {
@@ -316,8 +328,8 @@ void update_dt(void* hud, HudState& hud_state, float dt, float max_dt, bool in_d
 // the weapon carousel (SE uHUD_GUI_VergilSub): on a change SELECT_<new> (or _RIGHT when it isn't the old one's next),
 // at its end ENABLE_<new> (a looping glow); shown for 120 frames after the change, then a 15-frame fade
 void update_weapon(void* hud, HudState& hud_state, void* player) {
-    const int weapon_index = held_weapon(player) - 10;
-    if (weapon_index >= 0 && weapon_index <= 2 && weapon_index != hud_state.weapon_index) {
+    const int weapon_index = held_weapon(player) - wp::kYamato;
+    if (weapon_index >= 0 && weapon_index < kCarouselWeapons && weapon_index != hud_state.weapon_index) {
         if (hud_state.weapon_index < 0) {
             hud_state.weapon_clip = kClipWeaponEnable[weapon_index];   // the first one: no slide, not shown
         } else {
@@ -393,7 +405,7 @@ void hud_tick(void* player, void* hud, int shown, int alpha, void*) {
     const VergilFields* fields = fields_of(player);
     const bool in_dt = fields && fields->dt_req != 0;
     // SE shows its HUD while locked on, in DT, and (ours) while the Doppelganger is out or the emblem bursts
-    const bool locked_on = (at<uint32_t>(player, pf::kBtnOn) & 0x10) != 0;
+    const bool locked_on = lock_held(player);
     if (locked_on || in_dt || (fields && fields->dg_mode != 0) || hud_state.burst_ticks >= 0.0f) api->hud->keep_shown(hud);
     const float fade = shown ? alpha / 255.0f : 0.0f;
     float max_hp = 0.0f, max_dt = 0.0f;
@@ -401,15 +413,22 @@ void hud_tick(void* player, void* hud, int shown, int alpha, void*) {
     const float dt = api->players->dt_gauge(player, &max_dt);
     update_hp(hud, hud_state, hp, max_hp, fade);
     update_dt(hud, hud_state, dt, max_dt, in_dt, fade);
-    const int gold_orbs = api->version >= 21 ? api->hud->gold_orbs() : -1;
-    apply_clip(hud, kClipGold[gold_orbs > 0 ? gold_orbs : 0], 0.0f, fade);   // GOLD_ORB_000 = none
+    const int gold_orbs = api->hud->gold_orbs();
+    const int gold_clip = gold_orbs <= 0 ? 0 : gold_orbs < kGoldClips ? gold_orbs : kGoldClips - 1;
+    apply_clip(hud, kClipGold[gold_clip], 0.0f, fade);   // GOLD_ORB_000 = none
     update_weapon(hud, hud_state, player);
     update_emblem(hud, hud_state, fields, fade);
 }
 
 } // namespace
 
+void hud_forget(void* player) {
+    for (HudState& hud_state : g_states) {
+        if (hud_state.player == player) hud_state = HudState{};
+    }
+}
+
 void register_hud() {
-    if (api->version < 20 || !api->hud) return;   // an older hook: Dante's cockpit as before
+    if (!api->hud) return;
     api->hud->set_tick(self, character, &hud_tick, nullptr);
 }

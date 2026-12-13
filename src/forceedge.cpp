@@ -8,8 +8,6 @@
 
 namespace {
 
-constexpr float kTurn = 0.41887903f;   // setLockOnTargetAngle's 24 degrees a tick
-
 // rows (SE atckDefTbl 0x1242AF8, verbatim): attr, id, info, command kind, command, weapon 0xC (Force Edge), style, etc,
 // as, cancel words. Helm Breaker = Force Edge's air melee (C_NORM0 or C_ALL); High Time = lock-on + back + melee, Stinger
 // = lock-on + forward + melee (commands 4 / 3, the C_COMMAND window). etc 13 = the sword isn't thrown, 15 = also not in
@@ -23,368 +21,288 @@ const uint32_t kRows[][14] = {
     {2, fe::kIdStingerDt, 7, 1, 3, 0xC, 0xFFFFFFFF, 0x10, 1, 0x03000001, 0, 0, 0, 0},
 };
 
-// ---- shared ----
-bool melee_held(void* pl) { return (at<uint32_t>(pl, pf::kBtnOn) & 1) != 0; }
-bool no_change_pending(void* pl) { return at<int32_t>(pl, 0x1DC0) == at<int32_t>(pl, 0x1DB4); }   // mEnableShortId == mShortId
-bool turning(void* pl) { return at<uint8_t>(pl, pf2::kRotIsMove) != 0; }
-float& vel_y(void* pl) { return at<float>(pl, pf::kVelY); }
-float& acc_y(void* pl) { return at<float>(pl, pf::kAccY); }
-bool landed(void* pl) { return vel_y(pl) <= 0.0f && api->players->is_land(pl); }
 
-// a motion on the whole body, the coat following (requestSetMotion forcible: attr, blend frames, first frame)
-void play(void* pl, int motion, uint32_t attr, float interp, float start = 0.0f) {
-    api->players->set_motion(pl, motion, attr, interp, start, 1.0f);
+// motion attribute bits (requestSetMotionAttribute / requestClearMotionAttribute): 1 = the root translation off,
+// 0x10 = the motion frozen
+constexpr uint32_t kMotAttrNoRootMove = 0x1, kMotAttrFreeze = 0x10;
+constexpr uint32_t kGroundCastFilter = 0x40400;   // line_cast's filter for the floor under Helm Breaker
+// SE's mBase.StingerJump_*: the ledge jump's speeds (cm a frame) and gravity (uPlayerSE::moveCheckStingerJump)
+constexpr float kStingerJumpSpeedXz = 18.0f, kStingerJumpSpeedY = 10.0f, kStingerJumpAddY = -0.5f;
+// the game calls (dmc4_hook API 24, sdk/PlayerCalls)
+void clear_motion_attr(void* player, uint32_t bits) { api->players->clear_motion_attr(player, bits); }
+bool stinger_wall(void* player) { return api->players->stinger_wall(player) != 0; }
+bool stinger_jump(void* player) {
+    return api->players->stinger_jump(player, kStingerJumpSpeedXz, kStingerJumpSpeedY, kStingerJumpAddY) != 0;
 }
-
-// uPlayer::checkAtckRenda 0x803E80 (esi = the player; al): the mash timers (+0x1F10 the minimum, +0x1F14 / 18 / 1C the
-// maximum below rank B / B-A / S and up, +0x1F20 level 1, +0x1F21 the command table index: 1 = CMD_RENDA_SHORT_LV0
-// 0x2D, melee) run down by a frame; true while the minimum lasts, then while melee is mashed and the rank's maximum
-// lasts (SE checkAtckRenda 0xA049D0, the same fields)
-bool check_renda(void* pl) {
-    const uintptr_t fn = 0x00803E80;
-    uint8_t r = 0;
-    __asm {
-        pushad
-        mov esi, pl
-        call fn
-        mov r, al
-        popad
-    }
-    return r != 0;
+// SE uPlayer::setAtckRenda(1, min, max ...) / checkAtckRenda: the melee mash (level 1)
+void set_renda(void* player, float min_time, float max_low, float max_mid, float max_high) {
+    api->players->renda_set(player, 1, min_time, max_low, max_mid, max_high);
 }
-// SE uPlayer::setAtckRenda(1, min, max1, max2, max3) (level 1, the melee mash)
-void set_renda(void* pl, float min, float max1, float max2, float max3) {
-    at<float>(pl, 0x1F10) = min;
-    at<float>(pl, 0x1F14) = max1;
-    at<float>(pl, 0x1F18) = max2;
-    at<float>(pl, 0x1F1C) = max3;
-    at<uint8_t>(pl, 0x1F20) = 1;
-    at<uint8_t>(pl, 0x1F21) = 1;
-}
-
-// uPlayer::requestClearMotionAttribute 0x821400 (eax = the player, dx = the bits; the lower body's controller)
-void clear_motion_attr(void* pl, uint32_t bits) {
-    const uintptr_t fn = 0x00821400;
-    __asm {
-        pushad
-        mov eax, pl
-        mov edx, bits
-        call fn
-        popad
-    }
-}
-
-// uPlayer::checkStingerWall 0x804C90 (eax = the player; al): a wall 45 cm up within 100 cm ahead
-bool stinger_wall(void* pl) {
-    uint8_t r = 0;
-    const uintptr_t fn = 0x00804C90;
-    __asm {
-        pushad
-        mov eax, pl
-        call fn
-        mov r, al
-        popad
-    }
-    return r != 0;
-}
-
-// uPlayerSE::moveCheckStingerJump(18, 10, -0.5) (mBase.StingerJump_*): off a ledge ahead (checkStingerJump 0x804020: eax
-// = the player, push the yaw; al), the jump's parameters (mSJumpParam +0x1520), setAction(9), moveActStingerJump
-// 0x8227E0 this tick. His facing (mRotate.mNow), re-read after the call: an xmm-held float doesn't survive it (the MoveDef
-// runner's Rapid Slash jumped at garbage angles that way).
-bool stinger_jump(void* pl) {
-    const uint32_t yaw_bits = at<uint32_t>(pl, pf::kRotNow);
-    uint8_t hit = 0;
-    const uintptr_t check = 0x00804020;
-    __asm {
-        pushad
-        mov eax, pl
-        push yaw_bits
-        call check
-        mov hit, al
-        popad
-    }
-    if (hit != 1) return false;
-    at<uint32_t>(pl, 0x1530) = at<uint32_t>(pl, pf::kRotNow);   // mAngle
-    at<float>(pl, 0x1524) = 18.0f;                               // mSpdZ, mSpdY, mAddY
-    at<float>(pl, 0x1528) = 10.0f;
-    at<float>(pl, 0x152C) = -0.5f;
-    at<uint8_t>(pl, 0x1520) = 1;                                 // mIsValid
-    at<uint8_t>(pl, 0x1521) = 0;                                 // mIsEventJump
-    for (int i = 0; i < 3; ++i) at<float>(pl, 0x1540 + 4 * i) = at<float>(pl, pf::kPos + 4 * i);
-    api->players->set_action(pl, 9);
-    const uintptr_t move = 0x008227E0;
-    __asm {
-        pushad
-        mov eax, pl
-        call move
-        popad
-    }
-    return true;
-}
+bool check_renda(void* player) { return api->players->renda_check(player) != 0; }
 
 // ---- Helm Breaker (60; SE moveAtck_FE_Kabuto 0x4D9520) ----
 // He hangs (sinking at -0.5) through the wind-up, a ray down picks the tier by the height (< 600 / < 800 / higher:
 // Kabuto_H2Height / H3Height), the dive starts at free0 (frame 13) at the tier's speed with gravity -15 (the Lv2 values),
-// freezes on frame 18 at free1 with the hit kept on (mMotionSetClsnNoClear) until he lands, then the motion plays out.
-// Not ported: the landing sound (requestAttrWpSe 2, sounds are V7).
+// freezes on frame 18 at free1 with the hit kept on (mMotionSetClsnNoClear) until he lands (SE's floor-material landing
+// sound), then the motion plays out.
 constexpr int kHelmMotion[3] = {0x45F, 0x460, 0x461};
 constexpr float kHelmSpeed[3] = {-2.5f, -4.5f, -9.0f};
 constexpr float kHelmGravity = -15.0f, kHelmH2 = 600.0f, kHelmH3 = 800.0f;
+constexpr float kHelmHangGravity = -0.5f, kHelmFreezeFrame = 18.0f, kHelmRayLength = 10000.0f;
 
-void helm_tick(void* pl, uint32_t) {
-    VergilFields* f = fields_of(pl);
-    if (!f) return;
-    int& phase = at<int>(pl, pf::kPhase);
-    begin_tick(pl, f);
-    se_speed(pl, f);
+void helm_tick(void* player, uint32_t) {
+    VergilFields* fields = fields_of(player);
+    if (!fields) return;
+    int& phase = at<int>(player, pf::kPhase);
+    begin_tick(player, fields);
+    se_speed(player, fields);
     switch (phase) {
     case 0: {
-        clear_speed(pl);
-        acc_y(pl) = -0.5f;
-        const float* p = &at<float>(pl, pf::kPos);
-        const float to[3] = {p[0], p[1] - 10000.0f, p[2]};
-        float hit[3];
-        float dist = 1.0e9f;
-        if (api->players->line_cast(p, to, 0x40400, hit)) {
-            const float dx = hit[0] - p[0], dy = hit[1] - p[1], dz = hit[2] - p[2];
-            dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        clear_speed(player);
+        acc_y(player) = kHelmHangGravity;
+        const float* position = unit_pos(player);
+        const float below[3] = {position[0], position[1] - kHelmRayLength, position[2]};
+        float floor_hit[3];
+        float height = 1.0e9f;
+        if (api->players->line_cast(position, below, kGroundCastFilter, floor_hit)) {
+            const float drop[3] = {floor_hit[0] - position[0], floor_hit[1] - position[1], floor_hit[2] - position[2]};
+            height = length3(drop);
         }
-        f->fe_tier = dist < kHelmH2 ? 0 : dist < kHelmH3 ? 1 : 2;
-        play(pl, kHelmMotion[f->fe_tier], 4, 3.0f);
-        se_turn(pl, kTurn);
-        open_cancels(pl);
-        at<uint8_t>(pl, 0x20C8) = 1;   // mIsFlipCancel (id 60)
+        fields->fe_tier = height < kHelmH2 ? 0 : height < kHelmH3 ? 1 : 2;
+        play(player, kHelmMotion[fields->fe_tier], 4, 3.0f);
+        se_turn(player);
+        open_cancels(player);
+        at<uint8_t>(player, pf::kFlipCancel) = 1;   // mIsFlipCancel (id 60)
         ++phase;
         break;
     }
     case 1:
-        if (se_free(pl, f, 0x12)) {
-            vel_y(pl) = kHelmSpeed[f->fe_tier];
-            acc_y(pl) = kHelmGravity;
+        if (window_crossed(player, fields, kSeFree0)) {
+            vel_y(player) = kHelmSpeed[fields->fe_tier];
+            acc_y(player) = kHelmGravity;
             ++phase;
         }
         break;
     case 2:
-        if (se_free(pl, f, 0x13)) {   // the dive pose held, its hit with it
-            play(pl, (int)motion_word(pl), 0x15, 0.0f, 18.0f);
-            at<uint8_t>(pl, 0x2A38) = 1;   // mMotionSetClsnNoClear: the re-set keeps the collision
+        if (window_crossed(player, fields, kSeFree1)) {   // the dive pose held, its hit with it
+            play(player, (int)motion_word(player), 0x15, 0.0f, kHelmFreezeFrame);
+            at<uint8_t>(player, pf::kMotionKeepClsn) = 1;   // mMotionSetClsnNoClear: the re-set keeps the collision
             phase = 3;
         }
         [[fallthrough]];   // SE: a short dive can land before free1
     case 3:
-        if (landed(pl)) {
-            set_land_stat(pl, true);
-            vel_y(pl) = acc_y(pl) = 0.0f;
-            clear_motion_attr(pl, 0x10);   // the frozen motion plays on
+        if (landed(player)) {
+            set_land_stat(player, true);
+            vel_y(player) = acc_y(player) = 0.0f;
+            clear_motion_attr(player, kMotAttrFreeze);   // the frozen motion plays on
             // SE requestAttrWpSe(2, floor): the landing's floor-material sound from his weapon attribute table (API 22)
-            if (api->version >= 22) api->players->sound_floor_weapon(pl);
+            api->players->sound_floor_weapon(player);
             phase = 4;
         }
         break;
     case 4:
-        if (motion_end(pl)) api->players->set_action_footwork(pl, 10.0f, 1);
+        if (motion_end(player)) api->players->set_action_footwork(player, 10.0f, 1);
         break;
     }
-    end_tick(pl, f);
+    end_tick(player, fields);
 }
 
 // ---- High Time (61; moveAtck_FE_HighTime 0x4DAAB0) and High Time Jump (62; moveAtck_FE_HighTimeJump 0x4D9980) ----
 // The motion starts once the lock-on turn is done; near the target (< 55 cm, HighTime_NonTransDist) the motion's root
 // translation is off. Melee held from the motion's start to free0 (frame 20, the hit) hands off to the jump: he rises with
 // the enemy (40 up, gravity -1.4; the player's -1.5 from free2), which flies by its own High Time reaction (the .atk).
-void near_target_rule(void* pl) {
-    const uintptr_t t = lock_target(pl, 1, 0);
-    const uintptr_t u = t ? *reinterpret_cast<uintptr_t*>(t + 8) : 0;
-    bool near = false;
-    if (u) {
-        const float* p = &at<float>(pl, pf::kPos);
-        const float dx = *reinterpret_cast<float*>(u + 0x30) - p[0], dz = *reinterpret_cast<float*>(u + 0x38) - p[2];
-        near = dx * dx + dz * dz < 55.0f * 55.0f;
-    }
-    if (near) api->players->request_motion_attr(pl, 0, 1);
-    else clear_motion_attr(pl, 1);
+constexpr float kHighTimeNear = 55.0f;
+constexpr float kHighTimeJumpSpeedY = 40.0f, kHighTimeJumpGravity = -1.4f;   // HighTimeJump_SpeedY / _Gravity
+
+void near_target_rule(void* player) {
+    void* target = lock_pick(player, true, false).unit;
+    const bool near = target && dist_xz(unit_pos(player), unit_pos(target)) < kHighTimeNear;
+    if (near) api->players->request_motion_attr(player, 0, kMotAttrNoRootMove);
+    else clear_motion_attr(player, kMotAttrNoRootMove);
 }
 
-void high_time_jump_tick(void* pl, uint32_t);
+void high_time_jump_tick(void* player, uint32_t);
 
-void high_time_tick(void* pl, uint32_t) {
-    VergilFields* f = fields_of(pl);
-    if (!f) return;
-    int& phase = at<int>(pl, pf::kPhase);
-    begin_tick(pl, f);
-    se_speed(pl, f);
+void high_time_tick(void* player, uint32_t) {
+    VergilFields* fields = fields_of(player);
+    if (!fields) return;
+    int& phase = at<int>(player, pf::kPhase);
+    begin_tick(player, fields);
+    se_speed(player, fields);
     switch (phase) {
     case 0:
-        snap(pl);
-        clear_speed(pl);
-        se_turn(pl, kTurn);
+        snap(player);
+        clear_speed(player);
+        se_turn(player);
         ++phase;
         break;
     case 1:
-        if (!turning(pl)) {
-            play(pl, 0x40B, 4, 3.0f);
-            open_cancels(pl);
+        if (!turning(player)) {
+            play(player, 0x40B, 4, 3.0f);
+            open_cancels(player);
             ++phase;
         }
-        near_target_rule(pl);
+        near_target_rule(player);
         break;
     case 2:
-        if (!melee_held(pl)) {
+        if (!melee_held(player)) {
             phase = 3;
-        } else if (se_free(pl, f, 0x12)) {
-            if (no_change_pending(pl)) {
-                clear_motion_attr(pl, 1);
-                api->players->set_action_atck(pl, fe::kIdHighTimeJump);
-                high_time_jump_tick(pl, fe::kIdHighTimeJump);
+        } else if (window_crossed(player, fields, kSeFree0)) {
+            if (no_change_pending(player)) {
+                clear_motion_attr(player, kMotAttrNoRootMove);
+                start_attack(player, fe::kIdHighTimeJump, &high_time_jump_tick);
                 return;
             }
             phase = 3;
-        } else if (motion_end(pl)) {
-            api->players->set_action_footwork(pl, 10.0f, 1);
+        } else if (motion_end(player)) {
+            api->players->set_action_footwork(player, 10.0f, 1);
             return;
         }
-        near_target_rule(pl);
+        near_target_rule(player);
         break;
     case 3:
-        if (motion_end(pl)) {
-            api->players->set_action_footwork(pl, 10.0f, 1);
+        if (motion_end(player)) {
+            api->players->set_action_footwork(player, 10.0f, 1);
             return;
         }
-        near_target_rule(pl);
+        near_target_rule(player);
         break;
     }
-    end_tick(pl, f);
+    end_tick(player, fields);
 }
 
-void high_time_jump_tick(void* pl, uint32_t) {
-    VergilFields* f = fields_of(pl);
-    if (!f) return;
-    int& phase = at<int>(pl, pf::kPhase);
-    begin_tick(pl, f);
-    se_speed(pl, f);
+void high_time_jump_tick(void* player, uint32_t) {
+    VergilFields* fields = fields_of(player);
+    if (!fields) return;
+    int& phase = at<int>(player, pf::kPhase);
+    begin_tick(player, fields);
+    se_speed(player, fields);
     switch (phase) {
     case 0:
-        clear_speed(pl);
-        play(pl, 0x40D, 4, 3.0f);
-        open_cancels(pl);
+        clear_speed(player);
+        play(player, 0x40D, 4, 3.0f);
+        open_cancels(player);
         ++phase;
         break;
     case 1:
-        if (se_free(pl, f, 0x12)) {   // frame 2: up
-            api->players->request_motion_attr(pl, 0, 1);
-            vel_y(pl) = 40.0f;   // HighTimeJump_SpeedY / _Gravity
-            acc_y(pl) = -1.4f;
-            at<float>(pl, pf::kMoveVel) = at<float>(pl, pf::kMoveAcc) = 0.0f;
-            init_jump_begin(pl, 0);
-            set_jump_stat(pl, true);
-            f->fe_flag0 = 0;
+        if (window_crossed(player, fields, kSeFree0)) {   // frame 2: up
+            api->players->request_motion_attr(player, 0, kMotAttrNoRootMove);
+            vel_y(player) = kHighTimeJumpSpeedY;
+            acc_y(player) = kHighTimeJumpGravity;
+            at<float>(player, pf::kMoveVel) = at<float>(player, pf::kMoveAcc) = 0.0f;
+            init_jump_begin(player, 0);
+            set_jump_stat(player, true);
+            fields->fe_flag0 = 0;
             ++phase;
+        } else if (motion_end(player)) {   // a failsafe: the motion ended without its free0, so he never rose
+            footwork_or_fall(player, 10.0f);
+            return;
         }
         break;
     case 2:
-        if (landed(pl)) {
-            clear_speed(pl);
-            api->players->set_action_land(pl);
+        if (landed(player)) {
+            clear_speed(player);
+            api->players->set_action_land(player);
             return;
         }
-        if (motion_end(pl)) {
-            api->players->set_action_fall(pl, 8, 20.0f, vel_y(pl), acc_y(pl));
+        if (motion_end(player)) {
+            api->players->set_action_fall(player, kJumpAtckAfter, 20.0f, vel_y(player), acc_y(player));
             return;
         }
-        if (!f->fe_flag0 && se_free(pl, f, 0x14)) {   // frame 17: the player's gravity
-            acc_y(pl) = fall_gravity(pl);
-            f->fe_flag0 = 1;
+        if (!fields->fe_flag0 && window_crossed(player, fields, kSeFree2)) {   // frame 17: the player's gravity
+            acc_y(player) = fall_gravity(player);
+            fields->fe_flag0 = 1;
         }
         break;
     }
-    end_tick(pl, f);
+    end_tick(player, fields);
 }
 
 // ---- Stinger (68, DT 72; moveAtck_FE_Stinger 0x4D9F20) ----
 // Turn to the target, the start motion (its free0 arms the ledge jump), a dash of Range in Time ticks along his facing
 // (Lv2: 350 cm in 7; DT Lv2 at Concentration level 2: 550 in 9) that a wall ends, then the end motion (its free0
 // disarms the jump). Melee held through the whole dash goes into Million Stab, which lasts while melee is mashed (SE's).
-// Not ported: the DT gauge cost (V6), DT Lv2's hit upgrade.
+// Not ported: the DT gauge cost, DT Lv2's hit upgrade.
 struct StingerKind { int start, dash, end; float time, range; };
 constexpr StingerKind kStinger = {0x40E, 0x40F, 0x410, 7.0f, 350.0f};
 constexpr StingerKind kStingerDt = {0x415, 0x416, 0x417, 9.0f, 550.0f};
 constexpr int kMillionStab = 0x408;                                   // SE 1032, looped
 constexpr float kStabMin = 40.0f, kStabMax[3] = {160.0f, 220.0f, 300.0f};   // Stingee_MinTime, MaxTime1-3
 
-void stinger_tick(void* pl, uint32_t id) {
-    VergilFields* f = fields_of(pl);
-    if (!f) return;
-    const StingerKind& k = id == fe::kIdStingerDt ? kStingerDt : kStinger;
-    int& phase = at<int>(pl, pf::kPhase);
-    begin_tick(pl, f);
-    se_speed(pl, f);
-    if (phase > 0 && f->fe_flag0 && stinger_jump(pl)) return;
+void stinger_tick(void* player, uint32_t id) {
+    VergilFields* fields = fields_of(player);
+    if (!fields) return;
+    const StingerKind& kind = id == fe::kIdStingerDt ? kStingerDt : kStinger;
+    int& phase = at<int>(player, pf::kPhase);
+    begin_tick(player, fields);
+    se_speed(player, fields);
+    if (phase > 0 && fields->fe_flag0 && stinger_jump(player)) return;
     switch (phase) {
     case 0:
-        snap(pl);
-        play(pl, k.start, 4, 3.0f);
-        clear_speed(pl);
-        f->fe_flag0 = 0;
-        open_cancels(pl);
-        se_turn(pl, kTurn);
+        snap(player);
+        play(player, kind.start, 4, 3.0f);
+        clear_speed(player);
+        fields->fe_flag0 = 0;
+        open_cancels(player);
+        se_turn(player);
         ++phase;
         break;
     case 1:
-        if (turning(pl)) break;
-        if (se_free(pl, f, 0x12)) f->fe_flag0 = 1;
-        if (motion_end(pl)) {
-            f->timer0 = k.time;
-            at<float>(pl, pf::kMoveVel) = k.range / k.time;
-            at<float>(pl, pf::kMoveAcc) = 0.0f;
-            play(pl, k.dash, 1, 0.0f);
+        // free0 arms the ledge jump while he still turns too (checked after the turn, a window passed in it was lost)
+        if (window_crossed(player, fields, kSeFree0)) fields->fe_flag0 = 1;
+        if (turning(player)) break;
+        if (motion_end(player)) {
+            fields->timer0 = kind.time;
+            at<float>(player, pf::kMoveVel) = kind.range / kind.time;
+            at<float>(player, pf::kMoveAcc) = 0.0f;
+            play(player, kind.dash, 1, 0.0f);
             ++phase;
         }
         break;
     case 2:
     case 3: {
-        if (phase == 2 && !melee_held(pl)) phase = 3;
-        f->timer0 -= delta(pl);
-        if (f->timer0 >= 0.0f && !stinger_wall(pl)) {
-            snap(pl);
-            api->players->move_ground(pl, at<float>(pl, pf::kRotNow));
+        if (phase == 2 && !melee_held(player)) phase = 3;
+        fields->timer0 -= delta(player);
+        if (fields->timer0 >= 0.0f && !stinger_wall(player)) {
+            snap(player);
+            api->players->move_ground(player, at<float>(player, pf::kRotNow));
             break;
         }
-        at<float>(pl, pf::kMoveVel) = 0.0f;
-        clear_speed(pl);
-        if (phase == 2 && melee_held(pl) && no_change_pending(pl)) {   // Million Stab (SE setActionAtck 55 +
+        at<float>(player, pf::kMoveVel) = 0.0f;
+        clear_speed(player);
+        if (phase == 2 && melee_held(player) && no_change_pending(player)) {   // Million Stab (SE setActionAtck 55 +
             // moveAtck_FE_A_Combo_2(true)): 1032 looped while melee is mashed (setAtckRenda(1, MillionStab_MinTime 30,
             // MaxTime1-3 160 / 220 / 300), the minimum then set to MillionStabStingee_MinTime 40), the finish 1033 at
             // the loop's end once the mash stops or the time runs out: our MoveDef finish (0x87). Until 2026-12-05 this
             // was the A combo's version (0x86, a fixed three loops: SE's after six presses in A2), whatever the mash
-            f->fe_flag0 = 0;
-            play(pl, kMillionStab, 0, 3.0f);
-            se_turn(pl, kTurn);
-            open_cancels(pl);
-            set_renda(pl, kStabMin, kStabMax[0], kStabMax[1], kStabMax[2]);
+            fields->fe_flag0 = 0;
+            play(player, kMillionStab, 0, 3.0f);
+            se_turn(player);
+            open_cancels(player);
+            set_renda(player, kStabMin, kStabMax[0], kStabMax[1], kStabMax[2]);
             phase = 5;
             break;
         }
-        play(pl, k.end, 4, 0.0f);
+        play(player, kind.end, 4, 0.0f);
         phase = 4;
         break;
     }
     case 4:
-        if (se_free(pl, f, 0x12)) f->fe_flag0 = 0;
-        if (motion_end(pl)) {
-            api->players->set_action_footwork(pl, 10.0f, 1);
+        if (window_crossed(player, fields, kSeFree0)) fields->fe_flag0 = 0;
+        if (motion_end(player)) {
+            api->players->set_action_footwork(player, 10.0f, 1);
             return;
         }
         break;
     case 5:   // Million Stab
-        snap(pl);
-        if (!check_renda(pl) && motion_end(pl)) {
-            api->players->set_action_atck(pl, fe::kIdMillionStabEnd);
+        snap(player);
+        if (!check_renda(player) && motion_end(player)) {
+            api->players->set_action_atck(player, fe::kIdMillionStabEnd);
             return;
         }
         break;
     }
-    end_tick(pl, f);
+    end_tick(player, fields);
 }
 
 // ---- air Stinger (70, DT 74; moveAtck_FE_StingerAir 0x4DA400) ----
@@ -395,111 +313,70 @@ void stinger_tick(void* pl, uint32_t id) {
 // short"): kAirOurs, DT Lv2's 180 cm in 5 ticks, about 5 m with the drift.
 // Ours: the ticks that switch to the dash and to the end also move him (SE moves him on neither: a dead frame between
 // the start's root motion, the dash and the drift, which read as a jitter, the user 2026-12-05).
-// Not ported: the DT gauge cost at the start (V6), DT Lv2's hit upgrade.
+// The drift's x SpeedMag is per tick, not scaled by delta (as SE's; tuned in the game).
+// Not ported: the DT gauge cost at the start, DT Lv2's hit upgrade.
 struct AirKind { int start, dash, end; float time, range, mag, speed_y, gravity; };
 constexpr AirKind kAirOurs = {0x454, 0x455, 0x456, 5.0f, 180.0f, 0.9f, 1.0f, -0.5f};
 constexpr AirKind kAirDt = {0x458, 0x459, 0x45A, 5.0f, 180.0f, 0.95f, 1.5f, -0.3f};
 
-void stinger_air_tick(void* pl, uint32_t id) {
-    VergilFields* f = fields_of(pl);
-    if (!f) return;
-    const AirKind& k = id == fe::kIdStingerAirDt ? kAirDt : kAirOurs;
-    int& phase = at<int>(pl, pf::kPhase);
-    begin_tick(pl, f);
-    se_speed(pl, f);
+void stinger_air_tick(void* player, uint32_t id) {
+    VergilFields* fields = fields_of(player);
+    if (!fields) return;
+    const AirKind& kind = id == fe::kIdStingerAirDt ? kAirDt : kAirOurs;
+    int& phase = at<int>(player, pf::kPhase);
+    begin_tick(player, fields);
+    se_speed(player, fields);
     switch (phase) {
     case 0: {
-        play(pl, k.start, 4, 3.0f);
-        clear_speed(pl);
-        open_cancels(pl);
+        play(player, kind.start, 4, 3.0f);
+        clear_speed(player);
+        open_cancels(player);
         float yaw;
-        if (lockon_yaw(pl, &yaw)) face(pl, yaw);
-        else if (at<uint32_t>(pl, pf::kStickDir)) face(pl, at<float>(pl, pf::kStickYaw));
+        if (lockon_yaw(player, &yaw)) face(player, yaw);
+        else if (at<uint32_t>(player, pf::kStickDir)) face(player, at<float>(player, pf::kStickYaw));
         ++phase;
         break;
     }
     case 1:
-        if (!turning(pl) && motion_end(pl)) {
-            f->timer0 = k.time;
-            at<float>(pl, pf::kMoveVel) = k.range / k.time;
-            at<float>(pl, pf::kMoveAcc) = 0.0f;
-            play(pl, k.dash, 1, 0.0f);
-            api->players->calc_speed_xz(pl, at<float>(pl, pf::kRotNow));   // ours: no dead frame at the switch
+        if (!turning(player) && motion_end(player)) {
+            fields->timer0 = kind.time;
+            at<float>(player, pf::kMoveVel) = kind.range / kind.time;
+            at<float>(player, pf::kMoveAcc) = 0.0f;
+            play(player, kind.dash, 1, 0.0f);
+            api->players->calc_speed_xz(player, at<float>(player, pf::kRotNow));   // ours: no dead frame at the switch
             ++phase;
         }
         break;
     case 2:
-        f->timer0 -= delta(pl);
-        if (f->timer0 < 0.0f || stinger_wall(pl)) {
-            play(pl, k.end, 4, 0.0f);
-            vel_y(pl) = k.speed_y;
-            acc_y(pl) = k.gravity;
-            at<float>(pl, pf::kMoveVel) *= k.mag;                            // ours: phase 3's first step, now
-            api->players->calc_speed_xz(pl, at<float>(pl, pf::kRotNow));
+        fields->timer0 -= delta(player);
+        if (fields->timer0 < 0.0f || stinger_wall(player)) {
+            play(player, kind.end, 4, 0.0f);
+            vel_y(player) = kind.speed_y;
+            acc_y(player) = kind.gravity;
+            at<float>(player, pf::kMoveVel) *= kind.mag;                             // ours: phase 3's first step, now
+            api->players->calc_speed_xz(player, at<float>(player, pf::kRotNow));
             ++phase;
         } else {
-            api->players->calc_speed_xz(pl, at<float>(pl, pf::kRotNow));
+            api->players->calc_speed_xz(player, at<float>(player, pf::kRotNow));
         }
         break;
     case 3:
-        at<float>(pl, pf::kMoveVel) *= k.mag;
-        api->players->calc_speed_xz(pl, at<float>(pl, pf::kRotNow));
-        if (motion_end(pl)) {
-            api->players->set_action_fall(pl, 8, 20.0f, vel_y(pl), 1000000.0f);
+        at<float>(player, pf::kMoveVel) *= kind.mag;
+        api->players->calc_speed_xz(player, at<float>(player, pf::kRotNow));
+        if (motion_end(player)) {
+            fall_after_move(player, vel_y(player));
             return;
         }
-        if (se_free(pl, f, 0x14) && landed(pl)) {
-            api->players->set_action_land(pl);
+        if (window_crossed(player, fields, kSeFree2) && landed(player)) {
+            api->players->set_action_land(player);
             return;
         }
         break;
     }
-    end_tick(pl, f);
+    end_tick(player, fields);
 }
 
 } // namespace
-
-// setLockOnTargetAngle(1, 0, 0, 0, max, 0): toward the lock-on target, else toward the stick when it's held
-static void se_turn_now(void* pl, float max) {
-    float yaw;
-    if (lockon_yaw(pl, &yaw)) rotate_request(pl, yaw, max);
-    else if (at<uint32_t>(pl, pf::kStickDir)) rotate_request(pl, at<float>(pl, pf::kStickYaw), max);
-}
-// Ours (the user, 2026-12-05: the reversal is "kinda frame perfect", "make it slightly looser"): SE turns once, on the
-// move's first tick, so lock-on had to be released and the stick flicked by then; the turn is asked again on the next
-// kTurnGrace ticks (turn_grace_update, before the move's tick), so a release or flick that comes a little late counts.
-// The MoveDef runner does the same for its lockon_turn stages (kTurnGraceTicks).
-constexpr uint8_t kTurnGrace = 3;
-void se_turn(void* pl, float max) {
-    se_turn_now(pl, max);
-    if (VergilFields* f = fields_of(pl)) {
-        f->turn_grace = kTurnGrace;
-        f->turn_atck = (uint8_t)at<uint32_t>(pl, pf::kAtckId);
-    }
-}
-void turn_grace_update(void* pl, VergilFields* f) {
-    if (!f->turn_grace) return;
-    --f->turn_grace;
-    if (at<int>(pl, pf::kAction) != 12 || (uint8_t)at<uint32_t>(pl, pf::kAtckId) != f->turn_atck) {
-        f->turn_grace = 0;
-        return;
-    }
-    se_turn_now(pl, kTurn);
-}
-
-// the event window `bit` crossed since last tick on the playing motion (a new motion counts from its start)
-void begin_tick(void* pl, VergilFields* f) {
-    const uint32_t m = motion_word(pl);
-    if (m != f->fe_motion) {
-        f->fe_motion = (uint16_t)m;
-        f->cut_prev_frame = 0.0f;
-    }
-}
-int se_free(void* pl, VergilFields* f, uint8_t bit) {
-    const SeWindow* w = se_window(motion_word(pl), bit, frame(pl), f->cut_prev_frame);
-    return w ? (w->work ? w->work : 1) : 0;
-}
-void end_tick(void* pl, VergilFields* f) { f->cut_prev_frame = frame(pl); }
 
 // rows to the front of his table in this order, so the DT ground Stinger is tried first and Helm Breaker last (SE's
 // order: DT before plain, commands before the plain air melee); the ticks for every id, 62 (no row) included

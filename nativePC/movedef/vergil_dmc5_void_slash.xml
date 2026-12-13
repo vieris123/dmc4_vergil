@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DMC5 Vergil's Void Slash (YMT_Spaceslash; the user's pick, 2026-12-13): lock-on, back then forward, melee, with
+     Yamato. The motion is DMC5's retargeted onto pl030 (motion\pl030\pl030_dmc5.lmt block 0, 211 frames, Albam's
+     scripts/dmc5_retarget.py). Timing from DMC5's own clip tracks (D:\dmc4_vergil\tools\dmc5_clips.py):
+     the cut 40-46 and the area in front 41-46 (LMT events, .idx rows 241 / 242: 280 damage and a 120-frame time stop,
+     sdk/HitSlow), the rift's pull toward him at the sheathe 161-164 (row 243: knock type 4, sdk/KnockDirection),
+     camera shake at 47, cancels: gun any time, jump 110 / 120, attacks 120 / 130, taunt + all 160 / 170.
+     Hits: D:\dmc4_vergil\tools\add_dmc5_hits.py. Notes: E:\DMC mod stuffs\Vibed\Vergil\dmc5_moves.md. -->
+<move name="vergil_dmc5_void_slash" character="vergil" id="90" version="2">
+  <!-- DX9 command 0x52 CMD_LOCK_BF_LEVER_SHORT: lock-on, stick centred, back, forward within 15 frames, melee -->
+  <table attr="command" level="7" start="true" cancel="false" repeat="false" weapon="10" style="-1" etc="0" air="ground">
+    <input command="82"/>
+  </table>
+  <lmt path="motion\pl030\pl030_dmc5" coat="motion\pl030_03\pl030_03_dmc5"/>
+  <stage name="main" block="0" ctn="0:10" attr="4" interp="3" stop="true" land="none" lockon_turn="24">
+    <cancel frame="0" kind="open" categories="C_GUN"/>
+    <trigger frame="47" byte="padVib" value="3"/>
+    <trigger frame="47" byte="camVib" value="6"/>
+    <cancel frame="110" kind="buffer" categories="C_JUMP"/>
+    <cancel frame="120" kind="open" categories="C_JUMP"/>
+    <cancel frame="120" kind="buffer" categories="C_NORM0 C_COMMAND"/>
+    <cancel frame="130" kind="open" categories="C_NORM0 C_COMMAND"/>
+    <cancel frame="160" kind="buffer" categories="C_CHOUHATSU C_ALL"/>
+    <cancel frame="170" kind="open" categories="C_CHOUHATSU C_ALL"/>
+    <next on="motion_end" to="exit"/>
+  </stage>
+</move>

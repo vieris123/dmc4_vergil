@@ -31,24 +31,29 @@ static const SeWindow kTrickJdc[] = {
     {0x509, 0x1A, 0, 0, 999}, {0x50A, 0x1A, 0, 0, 999}, {0x50F, 0x1A, 0, 0, 999},
 };
 
-// the window of `bit` on `motion` that holds `frame` (or, with `from_frame`, any frame in (from_frame, frame])
-const SeWindow* se_window(uint32_t motion, uint8_t bit, float frame, float from_frame) {
-    auto in = [&](const SeWindow& w) {
-        return w.motion == (motion & 0xFFFF) && w.bit == bit &&
-               (from_frame < 0.0f ? frame >= w.from && frame < w.to : frame >= w.from && from_frame < w.to);
+// the first window of `bit` on `motion` (the tables in order) that overlaps the frames [since, frame]
+const SeWindow* se_window_since(uint32_t motion, uint8_t bit, float frame, float since) {
+    auto overlaps = [&](const SeWindow& window) {
+        return window.motion == (motion & 0xFFFF) && window.bit == bit && frame >= window.from && since < window.to;
     };
-    for (const SeWindow& w : kSeWindows) if (in(w)) return &w;
-    for (const SeWindow& w : kCutChain) if (in(w)) return &w;
-    for (const SeWindow& w : kTrickJdc) if (in(w)) return &w;
+    for (const SeWindow& window : kSeWindows) if (overlaps(window)) return &window;
+    for (const SeWindow& window : kCutChain) if (overlaps(window)) return &window;
+    for (const SeWindow& window : kTrickJdc) if (overlaps(window)) return &window;
+    for (int index = 0; index < kDmc5WindowCount; ++index) if (overlaps(kDmc5Windows[index])) return &kDmc5Windows[index];
     return nullptr;
 }
+const SeWindow* se_window(uint32_t motion, uint8_t bit, float frame) { return se_window_since(motion, bit, frame, frame); }
 int se_work(uint32_t motion, uint8_t bit) {   // the bit's work value on the motion (MtSequence work[bit])
-    for (const SeWindow& w : kSeWindows) if (w.motion == (motion & 0xFFFF) && w.bit == bit) return w.work;
-    for (const SeWindow& w : kCutChain) if (w.motion == (motion & 0xFFFF) && w.bit == bit) return w.work;
+    for (const SeWindow& window : kSeWindows) if (window.motion == (motion & 0xFFFF) && window.bit == bit) return window.work;
+    for (const SeWindow& window : kCutChain) if (window.motion == (motion & 0xFFFF) && window.bit == bit) return window.work;
+    for (int index = 0; index < kDmc5WindowCount; ++index) {
+        const SeWindow& window = kDmc5Windows[index];
+        if (window.motion == (motion & 0xFFFF) && window.bit == bit) return window.work;
+    }
     return 0;
 }
 float se_begin(uint32_t motion, uint8_t bit) {   // uModel::Motion::getSequenceBeginFrame, -1 = none
-    for (const SeWindow& w : kSeWindows) if (w.motion == (motion & 0xFFFF) && w.bit == bit) return w.from;
-    for (const SeWindow& w : kCutChain) if (w.motion == (motion & 0xFFFF) && w.bit == bit) return w.from;
+    for (const SeWindow& window : kSeWindows) if (window.motion == (motion & 0xFFFF) && window.bit == bit) return window.from;
+    for (const SeWindow& window : kCutChain) if (window.motion == (motion & 0xFFFF) && window.bit == bit) return window.from;
     return -1.0f;
 }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Aerial Cleave's dive (DMC5 YMT_Divingslash_Loop, pl030_dmc5.lmt block 2, looping): reached from
+     vergil_dmc5_aerial_cleave. Falls fast (DMC5's MoveSpeed.y -1.0 -> -1.25 over the loop) with the dragging hit on
+     every frame (LMT event, .idx row 245: little damage, a slam-down), until he lands: then the slam. 240 ticks
+     without ground (a pit) leave through the air transition. -->
+<move name="vergil_dmc5_aerial_cleave_dive" character="vergil" id="0x8A" version="2">
+  <lmt path="motion\pl030\pl030_dmc5" coat="motion\pl030_03\pl030_03_dmc5"/>
+  <stage name="dive" block="2" ctn="0:10" attr="4" interp="2" stop="true" land="none">
+    <launch frame="0" direction="facing" speed="0" rise="-40" gravity="-4" max_fall="70"/>
+    <cancel frame="0" kind="open" categories="C_GUN"/>
+    <next on="landing" to="move:vergil_dmc5_aerial_cleave_land"/>
+    <next ticks="240" to="exit"/>
+  </stage>
+</move>

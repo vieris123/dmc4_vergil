@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DMC5 Vergil's Aerial Cleave (YMT_Divingslash; the user's pick, 2026-12-13): in the air, lock-on, back, melee, with
+     Yamato. Three moves: this one (the hover with its small hit, block 1), the dive (hand-off 0x8A, block 2, looping
+     until he lands) and the landing slam (hand-off 0x8B, block 3). Motion: motion\pl030\pl030_dmc5.lmt, DMC5's
+     retargeted. From DMC5's clip tracks: the hover rises 50 cm by frame 13 and settles to 15 cm at 30 (Hermite
+     position track), the hit at 5-8 (LMT event, .idx row 244: 50 damage, a flinch), the fall starts at 30, turning
+     20 deg a frame toward the target. Hits: D:\dmc4_vergil\tools\add_dmc5_hits.py. Notes:
+     E:\DMC mod stuffs\Vibed\Vergil\dmc5_moves.md. -->
+<move name="vergil_dmc5_aerial_cleave" character="vergil" id="91" version="2">
+  <!-- command 4: lock-on + back + melee (Upper Slash's on the ground) -->
+  <table attr="command" level="7" start="true" cancel="false" repeat="false" weapon="10" style="-1" etc="0" air="air">
+    <input command="4"/>
+  </table>
+  <lmt path="motion\pl030\pl030_dmc5" coat="motion\pl030_03\pl030_03_dmc5"/>
+  <stage name="hover" block="1" ctn="0:10" attr="4" interp="3" stop="true" land="none" lockon_turn="20">
+    <!-- 7.7 cm a tick up, -0.59 = the 50 cm peak at frame 13; then -0.24 settles 35 cm by frame 30 -->
+    <launch frame="0" direction="facing" speed="0" rise="7.7" gravity="-0.59" max_fall="30"/>
+    <gravity frame="13" value="-0.24"/>
+    <cancel frame="0" kind="open" categories="C_GUN"/>
+    <next on="landing" to="move:vergil_dmc5_aerial_cleave_land"/>
+    <next on="motion_end" to="move:vergil_dmc5_aerial_cleave_dive"/>
+  </stage>
+</move>
