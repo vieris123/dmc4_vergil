@@ -89,8 +89,8 @@ DMC4_PLUGIN_EXPORT int dmc4_plugin_init(const dmc4_api* host_api, dmc4_plugin* p
     info->version = "0.7";
     info->author = "dmc4_hook";
     info->description = "SE Vergil as a player class: Dante's class with his own files, motions and movement slots.";
-    if (api->version < 27) {   // the plugin ships with its hook: every function it calls is there from 27 on
-        api->log(self, DMC4_LOG_ERROR, "needs plugin API 27 (dmc4_hook built with this plugin)");
+    if (api->version < 28) {   // the plugin ships with its hook: every function it calls is there from 28 on
+        api->log(self, DMC4_LOG_ERROR, "needs plugin API 28 (dmc4_hook built with this plugin)");
         return 1;
     }
 
@@ -126,6 +126,7 @@ DMC4_PLUGIN_EXPORT int dmc4_plugin_init(const dmc4_api* host_api, dmc4_plugin* p
     register_dodge();
     register_hud();
     api->players->add_input_tick(self, doppel_input, nullptr);   // the Doppelganger (doppel.cpp)
+    api->players->camera_focus(self, doppel_camera_focus, nullptr);   // API 28: his camera keeps it in view (doppel.cpp)
     dmc4_shell_class form = {};
     form.size = sizeof form;
     form.name = "SSwordFormation";

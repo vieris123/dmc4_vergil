@@ -697,6 +697,7 @@ void dmc5_update(void* pl, VergilFields* f);
 void register_dmc5();
 // dodge.cpp: the perfect dodge (DT, the Concentration stand-in count, dmc4_hook's slow time)
 void register_dodge();
+int doppel_camera_focus(void* player, float* points, int max, void* user);
 uint32_t fields_checksum(void* player, const void* fields_memory, void* user);   // dodge.cpp: netplay's compare
 // hud.cpp: his SE HUD on Dante's cockpit (dmc4_hook API 20 api->hud; Vibed/Vergil/hud.md)
 void register_hud();

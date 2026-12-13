@@ -8,6 +8,10 @@ conversion. Each edit sets fields, so running it on an already patched file chan
 - pl030Shl.atk 17 (SE's unused "nouse"): the human-form Rapid Slash marks' impact (ours; the DT marks use entry 6,
   which launches). Entry 49 (the DT sprint's mark entry, 50 damage) with no blown level and damage type 0. The user
   (2026-12-13): "no embedded blade + launch in human mode, just attacks". The plugin's cb::kHumanImpactAtk.
+- pl030Shl.atk 0-5 (Judgement Cut Lv1-3 and their finishers): interrupt level (the flinch) 1 -> 2 on the cut hits,
+  2 -> 3 on the finishers, so a cut stops enemies that shrug off SE's level 1 (Frosts). Blown level and damage type B
+  stay SE's. The user (2026-12-13): "jdc needs more stopping power, it's failing to hover even frosts", "I meant
+  raising the flinch value" (not lift).
 
 Run it again after Albam re-converts either file (the game folder copy is overwritten by both).
 
@@ -20,6 +24,7 @@ DMC4XML = r"E:\DMC mod stuffs\blender_addon\addons\albam\albam_vendor"
 RAPID_SLASH_ENTRIES = (37, 38)
 HUMAN_MARK_ENTRY, HUMAN_MARK_SOURCE = 17, 49
 HUMAN_MARK_NAME = b"YAMATO-iai-hum"
+JUDGEMENT_CUT_INTERRUPT = {0: 2, 1: 2, 2: 2, 3: 3, 4: 3, 5: 3}   # entry -> interrupt level
 
 
 def patch_file(src_root, dst_root, name, edit):
@@ -53,6 +58,10 @@ def shell_edits(entries):
     target.damage_type_b = 0
     print("  pl030Shl %d: entry %d's values, blown level 0, damage type B 0 (damage %.0f, interrupt level %d)" % (
         HUMAN_MARK_ENTRY, HUMAN_MARK_SOURCE, target.damage, target.attack_lv_i))
+    for index, interrupt_level in JUDGEMENT_CUT_INTERRUPT.items():
+        entry = entries[index]
+        print("  pl030Shl %d: interrupt level %d -> %d" % (index, entry.attack_lv_i, interrupt_level))
+        entry.attack_lv_i = interrupt_level
 
 
 def main(src_root, dst_root):

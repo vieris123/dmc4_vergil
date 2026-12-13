@@ -266,3 +266,31 @@ void doppel_destroy(VergilFields* fields) {
     fields->dg_clone = nullptr;
     fields->dg_mode = 0;
 }
+
+// his follow camera keeps the Doppelganger in view while it's out (the hook's camera focus, API 28; ours, the user
+// 2026-12-13: "zoom out so you can see the enemy, doppel and the player", panning dropped): the camera backs off until
+// the clone and the enemy his lock-on holds are in view. Read from game state only: the camera's update is a simulated
+// step under netplay
+constexpr float kBodyMiddle = 100.0f;      // cm above the feet: where a body is framed
+constexpr float kFrameEnemyWithin = 2500.0f;   // cm: a lock-on target farther than this isn't framed
+int doppel_camera_focus(void* player, float* points, int max, void*) {
+    const VergilFields* fields = fields_of(player);
+    if (max < 1 || !fields || !fields->dg_mode || !fields->dg_clone || !api->players->clone_alive(fields->dg_clone)) return 0;
+    const float* clone_position = unit_pos(fields->dg_clone);
+    points[0] = clone_position[0];
+    points[1] = clone_position[1] + kBodyMiddle;
+    points[2] = clone_position[2];
+    points[3] = 1.0f;
+    void* enemy = max >= 2 ? api->players->lockon_current(player, nullptr) : nullptr;
+    if (!enemy) return 1;
+    // the enemy's own position (its unit): the lock-on point gave the camera a far point with all three together
+    const float* enemy_position = unit_pos(enemy);
+    const float* player_position = unit_pos(player);
+    const float apart_x = enemy_position[0] - player_position[0], apart_z = enemy_position[2] - player_position[2];
+    if (apart_x * apart_x + apart_z * apart_z > kFrameEnemyWithin * kFrameEnemyWithin) return 1;
+    points[4] = enemy_position[0];
+    points[5] = enemy_position[1] + kBodyMiddle;
+    points[6] = enemy_position[2];
+    points[7] = 1.0f;
+    return 2;
+}
