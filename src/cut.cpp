@@ -49,7 +49,16 @@ struct MeleeState {
     bool held;
     bool released;    // this tick's release flag, or held last tick and not now
     bool held_long;   // the current hold, or the one a release ends, reached kChainHold ticks
+    int ended_hold;   // ticks of the hold a release ends (0 without a release)
 };
+
+// ours (the user, 2026-12-14: the Flying Swallow's window was "too lenient, just a tap is enough to make it go off, and
+// rising star has no room to trigger"): out of it a cut wants melee held kSwoopCutHold ticks before the release; a tap
+// there is its Rising Star's (wallrun.cpp)
+constexpr int kSwoopCutHold = 15;
+bool swoop_key(uint32_t motion) {
+    return motion == kJdcKeyDive || motion == kJdcKeySlash || motion == kJdcKeyFall;
+}
 
 // the action / attack / motion changes since last tick (SE postSetActionAtck / postSetMotion), whatever weapon he holds:
 // a switch back to the Yamato then sees no stale change. Returns whether he is in a cut
@@ -94,6 +103,7 @@ MeleeState ds_read_melee(void* pl, VergilFields* f) {
     const int hold_before = f->ds_hold;   // the hold a release ends
     f->ds_hold = melee.held ? (uint8_t)(f->ds_hold < 255 ? f->ds_hold + 1 : 255) : 0;
     melee.held_long = (melee.held ? f->ds_hold : hold_before) >= ds::kChainHold;
+    melee.ended_hold = melee.released ? hold_before : 0;
     return melee;
 }
 
@@ -159,6 +169,12 @@ void ds_charge(void* pl, VergilFields* f, uint32_t motion, uint32_t action, bool
         if (!keep) ds_reset(f);
         return;
     }
+    if (swoop_key(motion) && melee.ended_hold < kSwoopCutHold) {   // a tap: no cut, the chance stays for a real hold
+        f->ds_tame_time = 0.0f;
+        f->ds_just_time = 0.0f;
+        f->ds_enable_seq = 1;   // (a short hold over the just frame had used it up)
+        return;
+    }
     bool set = false, just_release = false;
     if (f->ds_enable_seq) {
         // in a cut the chain needs melee held at its just frame (the branch above): a release with the sequence still
@@ -183,7 +199,9 @@ void ds_charge(void* pl, VergilFields* f, uint32_t motion, uint32_t action, bool
 }
 
 void ds_update(void* pl, VergilFields* f) {
-    const uint32_t motion = dmc5_motion_key(pl);   // the DMC5 moves' windows by attack id (dmc5.cpp)
+    // the Flying Swallow's windows by its phase (wallrun.cpp), the DMC5 moves' by attack id (dmc5.cpp)
+    uint32_t motion = wall_run_jdc_key(pl);
+    if (!motion) motion = dmc5_motion_key(pl);
     const uint32_t action = at<uint32_t>(pl, pf::kAction), atck_id = at<uint32_t>(pl, pf::kAtckId);
     const bool cut = ds_track_changes(f, motion, action, atck_id);
     const MeleeState melee = ds_read_melee(pl, f);

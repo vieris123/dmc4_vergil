@@ -293,6 +293,9 @@ void straight_tick(void* player, uint32_t) {
 // lock-on target's angle when it's 40-65 degrees below); landing kick ----
 constexpr float kStarfallSpeed = 45.0f, kStarfallAngle = 45.0f, kStarfallDiveFrame = 20.0f;
 constexpr float kStarfallMinAngle = 40.0f, kStarfallMaxAngle = 65.0f;
+// ours: off a wall run (wall_dive) the dive starts at once (no hang) and takes the target's angle from kWallDiveMinAngle
+// (an enemy across the room from a wall is often only a little below him)
+constexpr float kWallDiveMinAngle = 10.0f;
 constexpr float kRadToDeg = 57.2957795f, kDegToRad = 0.0174532925f;
 // ours (the user, 2026-12-14: "lunar phase, starfall ... need shorter recovery"): frames of a landing (Starfall's
 // 0x30D, 48 frames, its kick hitting 11-17; Lunar Phase's 0x35A, 56, and DT 0x308, 47) after which every cancel is open
@@ -348,11 +351,13 @@ void starfall_tick(void* player, uint32_t) {
         fields->bw_charging = 0;
         fields->bw_hit = 0;
         set_jump_stat(player, false);
-        play(player, 0x30C, 4, 3.0f);
+        play(player, 0x30C, 4, 3.0f, fields->bw_wall_dive ? kStarfallDiveFrame : 0.0f);
         player_fx_reg(player, kFxListDiveGlow, kFxBeowulfGlow);
         fields->clear_on_action = 1;
-        se_turn(player);
-        at<float>(player, pf::kJumpAng) = at<float>(player, pf::kRotTarget);
+        if (!fields->bw_wall_dive) {
+            se_turn(player);
+            at<float>(player, pf::kJumpAng) = at<float>(player, pf::kRotTarget);
+        }
         clear_speed(player);
         open_cancels(player);
         ++phase;
@@ -363,10 +368,19 @@ void starfall_tick(void* player, uint32_t) {
         if (frame(player) < kStarfallDiveFrame) break;
         float angle = kStarfallAngle;
         float target[3];
-        if (api->players->lockon_target(player, target)) {
+        const uint8_t wall = fields->bw_wall_dive;
+        fields->bw_wall_dive = 0;
+        const bool aimed = wall ? wall == 2 && api->players->lockon_current(player, target) != nullptr
+                                : api->players->lockon_target(player, target);
+        if (aimed) {
             const float* position = unit_pos(player);
-            const float below = std::fabs(std::atan2(position[1] - target[1], dist_xz(position, target))) * kRadToDeg;
-            if (below >= kStarfallMinAngle && below <= kStarfallMaxAngle) angle = below;
+            const float below = std::atan2(position[1] - target[1], dist_xz(position, target)) * kRadToDeg;
+            if (wall) {
+                angle = std::fmax(kWallDiveMinAngle, std::fmin(kStarfallMaxAngle, below));
+                face(player, api->players->target_angle(player, target));
+            } else if (std::fabs(below) >= kStarfallMinAngle && std::fabs(below) <= kStarfallMaxAngle) {
+                angle = std::fabs(below);
+            }
         }
         const float radians = angle * kDegToRad;
         at<float>(player, pf::kJumpAng) = at<float>(player, pf::kRotNow);
@@ -1112,6 +1126,28 @@ void reflect_shell_update(dmc4_shell shell, void*, float) {
 
 // every tick (slots.cpp): the bounce's straight line with some tracking and the held kick pose, its hits (from
 // kReflectHitDelay ticks in)
+// ours (the user, 2026-12-14: "should make it so only FE and Yamato get flying swallow, maybe the bounce kick for
+// Beowulf as wall attack instead"): the bounce (kStarfallReflect) started off a wall run, kicked out at its enemy (the
+// lock-on's, followed as after a Starfall) or, without one, along `direction` dipping kWallBounceDrop of its speed
+void wall_dive(void* player, VergilFields* fields, bool aim) {
+    fields->bw_wall_dive = aim ? 2 : 1;
+    api->players->set_action_atck(player, bw::kIdStarfall);
+}
+
+void wall_bounce(void* player, VergilFields* fields, void* target, const float* direction) {
+    constexpr float kWallBounceDrop = 0.15f;
+    fields->reflect_target = alive_enemy(target) ? target : nullptr;
+    fields->reflect_wall = 1;
+    fields->reflect_ticks = 0;
+    fields->reflect_held = 0;
+    fields->reflect_shell = 0;
+    float line[3] = {direction[0], -kWallBounceDrop, direction[2]};
+    const float size = std::sqrt(line[0] * line[0] + line[1] * line[1] + line[2] * line[2]);
+    for (int axis = 0; axis < 3; ++axis) fields->reflect_step[axis] = size > 0.0f ? line[axis] / size * kReflectSpeed : 0.0f;
+    fields->bw_hit = 0;
+    api->players->set_action_atck(player, kStarfallReflect);
+}
+
 void starfall_reflect_update(void* player, VergilFields* fields) {
     const uint32_t atck = at<uint32_t>(player, pf::kAtckId);
     if (in_action(player, kActAttack) && atck == kStarfallReflectFall) {   // the fall: its gravity on his vertical speed (the
@@ -1130,6 +1166,7 @@ void starfall_reflect_update(void* player, VergilFields* fields) {
             fields->reflect_ticks = 0;
             fields->reflect_held = 0;
             fields->reflect_shell = 0;
+            fields->reflect_wall = 0;
         }
         return;
     }
@@ -1139,8 +1176,9 @@ void starfall_reflect_update(void* player, VergilFields* fields) {
     const float* enemy = enemy_alive ? unit_pos(target) : position;
     if (fields->reflect_ticks == kReflectLetGo) return;   // the clip plays on into the fall
     const int tick = fields->reflect_ticks++;
-    if (tick < kReflectStartup) {   // on the floor: the enemy's place, for its knock next tick
-        snap(player);
+    if (tick < kReflectStartup) {   // on the floor (or the wall): the enemy's place, for its knock next tick
+        if (!fields->reflect_wall) snap(player);
+        else vel_y(player) = 0.0f;
         clear_speed(player);
         at<float>(player, pf::kMoveVel) = 0.0f;
         for (int axis = 0; axis < 3; ++axis) fields->reflect_from[axis] = enemy[axis];
@@ -1158,9 +1196,11 @@ void starfall_reflect_update(void* player, VergilFields* fields) {
         for (int axis = 0; axis < 3; ++axis) distance += (aim[axis] - position[axis]) * (aim[axis] - position[axis]);
         distance = std::sqrt(distance);
         fields->reflect_flight = (uint8_t)kReflectFlightTicks;
-        for (int axis = 0; axis < 3; ++axis)   // toward the meeting point at kReflectSpeed, and on past it
-            fields->reflect_step[axis] = distance > 1.0f ? (aim[axis] - position[axis]) / distance * kReflectSpeed : 0.0f;
-        if (distance <= 1.0f) fields->reflect_step[1] = kReflectSpeed;
+        if (enemy_alive || !fields->reflect_wall) {   // off a wall without a target: the line wall_bounce stored
+            for (int axis = 0; axis < 3; ++axis)   // toward the meeting point at kReflectSpeed, and on past it
+                fields->reflect_step[axis] = distance > 1.0f ? (aim[axis] - position[axis]) / distance * kReflectSpeed : 0.0f;
+            if (distance <= 1.0f) fields->reflect_step[1] = kReflectSpeed;
+        }
         face(player, std::atan2(fields->reflect_step[0], fields->reflect_step[2]));
         set_jump_stat(player, false);
         player_fx_path(player, kReflectTrailPath, kFxBeowulfGlow);   // the trail, ended with the flight

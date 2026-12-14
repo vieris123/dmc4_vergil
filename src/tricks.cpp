@@ -170,6 +170,98 @@ void air_trick(void* pl) {   // action 36, SE moveAct_AirTrick_Normal 0x4D2530
     end_tick(pl, f);
 }
 
+// action 37, SE moveAct_AirTrick_GrimTrick 0x4D1FD0: the air trick to a Grim Grip (a uStageSetSnatch the lock-on holds).
+// Not a warp: he turns to the grip, plays 0x500, and at its free0 flies at the grip at a speed set by the distance
+// (GrimTrick_SpeedMin 35 at DistMin 500 cm to SpeedMax 75 at DistMax 3500, over GrimTrick_Frame 10 frames' direction),
+// until he has passed it (the grip behind his last tick's movement), then 0x502 and the fall (ATCK_AFTER, 20 frames,
+// the player's gravity; SE keeps GrimTrick_SpeedMag 0.95 of the speed, ours fall_after_move's 0.98). A landing ends it
+// once its grace is over (1 frame, 8 when he flies downward). Not ported: SE's mAfterHellBoundCnt (no inertia for two
+// actions after it; se_physics.md)
+constexpr uintptr_t kExceptCalcPos = 0x20B8, kFrameCounter = 0x20B4;   // uPlayer mIsExceptCalcPos / mFrameCntr
+void grim_trick(void* pl) {
+    VergilFields* f = fields_of(pl);
+    if (!f) return;
+    constexpr float kSpeedMax = 75.0f, kSpeedMin = 35.0f, kDistMax = 3500.0f, kDistMin = 500.0f, kFrame = 10.0f;
+    constexpr float kGraceUp = 1.0f, kGraceDown = 8.0f, kTiny = 1.1920929e-7f;
+    int& phase = at<int>(pl, pf::kPhase);
+    begin_tick(pl, f);
+    const float* position = unit_pos(pl);
+    switch (phase) {
+    case 0: {
+        f->trick_target = api->players->lockon_target(pl, f->trick_point);
+        if (!f->trick_target) { footwork_or_fall(pl, 10.0f); return; }
+        f->trick_yaw = api->players->target_angle(pl, f->trick_point);
+        rotate_request(pl, f->trick_yaw, trick::kTurnStart);
+        at<float>(pl, pf::kJumpAng) = f->trick_yaw;
+        clear_speed(pl);
+        set_jump_stat(pl, false);
+        at<uint8_t>(pl, kExceptCalcPos) = 1;   // SE: mIsExceptCalcPos = true, mFrameCntr = 0 (calcPosition's half-step mode)
+        at<float>(pl, kFrameCounter) = 0.0f;
+        ++phase;
+        break;
+    }
+    case 1:
+        vel_y(pl) = 0.0f;
+        acc_y(pl) = 0.0f;
+        if (turning(pl)) break;
+        play(pl, trick::kAirStart, 4, 3.0f);
+        restart_windows(f);
+        at<uint8_t>(pl, pf::kCancelGate) = 1;
+        ++phase;
+        break;
+    case 2: {
+        vel_y(pl) = 0.0f;
+        acc_y(pl) = 0.0f;
+        if (!window_crossed(pl, f, kSeFree0)) break;
+        set_jump_stat(pl, false);
+        const float to_grip[3] = {f->trick_point[0] - position[0], f->trick_point[1] - position[1], f->trick_point[2] - position[2]};
+        const float distance = length3(to_grip);
+        if (distance < kTiny) { footwork_or_fall(pl, 10.0f); return; }
+        // SE's speed: the distance's place between DistMin and DistMax, as a speed between SpeedMin and SpeedMax
+        const float speed = (kSpeedMax - kSpeedMin) / (kDistMax - kDistMin) * (distance - kDistMin) + kSpeedMin;
+        const float scale = speed / distance;   // SE: (speed) / (distance / Frame), on the per-frame step distance / Frame
+        for (int axis = 0; axis < 3; ++axis) f->grim_vel[axis] = to_grip[axis] * scale;
+        at<float>(pl, pf::kMoveVel) = std::sqrt(f->grim_vel[0] * f->grim_vel[0] + f->grim_vel[2] * f->grim_vel[2]);
+        at<float>(pl, pf::kMoveAcc) = 0.0f;
+        at<float>(pl, pf::kVelX) = f->grim_vel[0];
+        vel_y(pl) = f->grim_vel[1];
+        at<float>(pl, pf::kVelZ) = f->grim_vel[2];
+        acc_y(pl) = 0.0f;
+        api->players->request_motion_attr(pl, 0, 1);
+        f->timer0 = kFrame;
+        f->timer1 = vel_y(pl) < 0.0f ? kGraceDown : kGraceUp;
+        std::memcpy(f->grim_prev, position, sizeof f->grim_prev);
+        ++phase;
+        break;
+    }
+    case 3: {
+        const float moved[3] = {position[0] - f->grim_prev[0], position[1] - f->grim_prev[1], position[2] - f->grim_prev[2]};
+        const float ahead[3] = {f->trick_point[0] - f->grim_prev[0], f->trick_point[1] - f->grim_prev[1],
+                                f->trick_point[2] - f->grim_prev[2]};
+        const bool flying = length3(moved) >= kTiny || f->timer1 >= kTiny;
+        const bool short_of_it = length3(ahead) >= kTiny &&
+                                 ahead[0] * moved[0] + ahead[1] * moved[1] + ahead[2] * moved[2] >= 0.0f;
+        std::memcpy(f->grim_prev, position, sizeof f->grim_prev);
+        if (flying && short_of_it) {
+            if (vel_y(pl) <= 0.0f && api->players->is_land(pl) && f->timer1 < kTiny) {
+                api->players->set_action_land(pl);
+                return;
+            }
+            at<float>(pl, pf::kVelX) = f->grim_vel[0];   // SE: calcSpeedXZ along mJump.moveAng, vel.y kept: a straight line
+            vel_y(pl) = f->grim_vel[1];
+            at<float>(pl, pf::kVelZ) = f->grim_vel[2];
+            acc_y(pl) = 0.0f;
+            if (f->timer1 > 0.0f) f->timer1 -= delta(pl);
+            break;
+        }
+        fall_after_move(pl, vel_y(pl));   // past the grip
+        play(pl, trick::kAirAir, 5, 3.0f);
+        break;
+    }
+    }
+    end_tick(pl, f);
+}
+
 void trick_up(void* pl) {   // action 39, SE moveAct_AirTrick_TrickUp 0x4D1380
     VergilFields* f = fields_of(pl);
     if (!f) return;

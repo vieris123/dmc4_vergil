@@ -114,6 +114,9 @@ DMC4_PLUGIN_EXPORT int dmc4_plugin_init(const dmc4_api* host_api, dmc4_plugin* p
     register_weapons();   // before any player is made: the character file's <weapons> name these classes
     character = api->players->register_class(self, &cls);
     if (character < 0) return 2;
+    // SE's isSnatchPlayer: he locks onto Grim Grips and wakes those on pads, and his air trick to one is the Grim Trick
+    // (tricks.cpp; dmc4_hook sdk/GripLockOn, API 30)
+    if (api->version >= 30) api->players->allow_grips(self, character, trick::kActGrimTrick);
     for (const auto& row : kTrickRows) api->players->add_move_row(self, character, row);
     api->players->add_move_row(self, character, kSwordRow);
     for (const auto& row : kFormRows) api->players->add_move_row(self, character, row);

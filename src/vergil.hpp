@@ -168,7 +168,9 @@ struct VergilFields {
     float reflect_step[3];       // ... his straight line: cm a tick
     uint32_t reflect_shell;      // ... its hit (a shell following him), 0 = none
     uint8_t reflect_flight;      // ... ticks of his line
-    uint8_t reflect_pad[3];
+    uint8_t reflect_wall;        // ... started off a wall run (wall_bounce): no floor, and without a target its line
+    uint8_t bw_wall_dive;        // Starfall started off a wall run (wall_dive): 1 along his facing, 2 at the lock-on's target
+    uint8_t reflect_pad[1];      // (reflect_wall: without a target the bounce's line is the one wall_bounce stored)
     // his wall run (wallrun.cpp)
     float wr_normal[3];          // the wall's normal (game axes, toward him)
     float wr_point[3];           // a point on it
@@ -184,8 +186,18 @@ struct VergilFields {
     float wr_swoop_length;       // starting speed down (cm a tick), its climb (cm a tick, the target's height over
     float wr_swoop_dip;          // the length)
     float wr_swoop_climb;
-    uint8_t wr_swoop_melee;      // melee held on every tick since the Flying Swallow started (its Rising Star follow-up)
-    uint8_t wr_pad2[11];
+    uint8_t wr_swoop_melee;      // melee pressed again in the Flying Swallow (its Rising Star follow-up on a hit)
+    uint8_t wr_swoop_slash;      // its end's slash (Aerial Rave's first hit) has started
+    uint8_t wr_fs_fall;          // the fall after its slash: the Judgement Cut window stays open (wall_run_jdc_key)
+    uint8_t wr_pad2;
+    float wr_swoop_glide;        // the slash phase's horizontal speed (cm a tick), easing off
+    float wr_swoop_top;          // the dive's top speed (cm a tick): by the distance with lock-on
+    float wr_swoop_level;        // ticks to beside the target: wr_swoop_climb applies until then
+    float wr_pad3[3];
+    float grim_prev[3];          // the Grim Trick (tricks.cpp): his position last tick (SE mPosOld, for "passed the grip")
+    float grim_pad;
+    float grim_vel[3];           // ... its flight's velocity (cm a tick), set every tick
+    float grim_pad2;
 };
 static_assert(sizeof(VergilFields) % 16 == 0, "keep the size a multiple of 16");
 
@@ -302,11 +314,11 @@ constexpr int kAirStart = 0x500, kAirLand = 0x501, kAirAir = 0x502, kDownG = 0x5
               kUp = 0x50F, kSideL = 0x507, kSideR = 0x508, kSideEndL = 0x509, kSideEndR = 0x50A;
 // his rows' ids (SE's; Trick Down and Trick Side have no row in SE: 87 / 88 are ours) and actions (SE's numbers, his own
 // action table)
-constexpr uint32_t kIdAirTrick = 82, kIdTrickUp = 86, kIdTrickDown = 87, kIdTrickSide = 88;
+constexpr uint32_t kIdAirTrick = 82, kIdGrimTrick = 84, kIdTrickUp = 86, kIdTrickDown = 87, kIdTrickSide = 88;
 // the lock-on + forward Trick Up row's own id (it starts Trick Up, id 86): sharing 86 with the unlocked row broke the
 // unlocked one's buffered press (the user, 2026-12-07: "no unlocked trick up")
 constexpr uint32_t kIdTrickUpLock = 89;
-constexpr int kActAirTrick = 36, kActTrickUp = 39, kActTrickSide = 40, kActDownGround = 41, kActDownAir = 42;
+constexpr int kActAirTrick = 36, kActGrimTrick = 37, kActTrickUp = 39, kActTrickSide = 40, kActDownGround = 41, kActDownAir = 42;
 // Trick Forward (ours, the user 2026-12-05: "a back+forward trick that teleports him a short distance forward"): action
 // 47 (past SE's 35-46), lock-on + back then forward + style; a warp of kFwdRange cm over kFwdFrame frames toward the
 // lock-on target (only its direction: the distance is fixed and he passes through enemies, the user's pick), then a
@@ -597,6 +609,7 @@ bool is_clone(void* pl);
 void doppel_destroy(VergilFields* fields);   // plugin.cpp destroy: his clone goes with him
 bool clone_hidden(void* pl);
 void air_trick(void* pl);
+void grim_trick(void* pl);   // action 37: the air trick to a Grim Grip (tricks.cpp)
 void trick_up(void* pl);   // tricks.cpp (declared with doppel.cpp's for the slot table)
 void trick_down(void* pl, bool ground);
 void trick_side(void* pl);
@@ -695,7 +708,13 @@ inline bool is_force_edge_attack(uint32_t id) { return id >= kIdFirst && id <= k
 }
 void register_force_edge();   // its rows and ticks (plugin init)
 void fe_combo_b_steer(void* pl);   // forceedge.cpp: the B combo's spin steers
-void starfall_reflect_update(void* pl, VergilFields* fields);   // beowulf.cpp: the bounce follows its enemy
+void starfall_reflect_update(void* pl, VergilFields* fields);
+// beowulf.cpp: the bounce off a wall run (Beowulf's wall attack): after `target` (an enemy, or null), else along the
+// unit `direction`
+void wall_bounce(void* pl, VergilFields* fields, void* target, const float* direction);
+// beowulf.cpp: Starfall off a wall run (Beowulf's wall attack when the bounce's upward kick wouldn't fit): its dive at
+// once, at the lock-on's target when `aim`, else along his facing
+void wall_dive(void* pl, VergilFields* fields, bool aim);   // beowulf.cpp: the bounce follows its enemy
 void air_taunt_update(void* pl, VergilFields* fields);
 void wall_run_update(void* pl, VergilFields* fields);         // wallrun.cpp: his wall run on a jump press at a wall
 void register_wall_run();         // slots.cpp: DMC5's air taunts on a taunt press in the air
@@ -731,6 +750,10 @@ extern const SeWindow kDmc5Windows[];
 extern const int kDmc5WindowCount;
 extern const Dmc5FxTrigger kDmc5Fx[];
 extern const int kDmc5FxCount;
+// the Flying Swallow's Judgement Cut keys (wallrun.cpp, windows in se_events.cpp): past any bank << 8 | block, apart
+// from dmc5.cpp's 0xD000 range
+constexpr uint16_t kJdcKeyDive = 0xE090, kJdcKeySlash = 0xE091, kJdcKeyFall = 0xE092;
+uint32_t wall_run_jdc_key(void* pl);   // its key while the dive / slash / the fall after it is on, else 0
 uint32_t dmc5_motion_key(void* pl);   // a DMC5 move's key (by attack id) while he plays it, else motion_word
 void dmc5_update(void* pl, VergilFields* f);
 void register_dmc5();

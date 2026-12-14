@@ -355,6 +355,7 @@ bool __fastcall move_action_lower(void* pl, void*) {
     const int action = at<int>(pl, pf::kAction);
     switch (action) {
     case trick::kActAirTrick: air_trick(pl); return true;
+    case trick::kActGrimTrick: grim_trick(pl); return true;
     case trick::kActTrickUp: trick_up(pl); return true;
     case trick::kActTrickSide: trick_side(pl); return true;
     case trick::kActTrickForward: trick_forward(pl); return true;
@@ -448,10 +449,15 @@ bool __fastcall check_atck_sub(void* pl, void*, uint32_t* row, uint32_t yoyaku_a
             if (fields->trick_fwd_air) at<uint32_t>(pl, pf::kActLimit) &= ~1u;   // its action word snaps to the ground
             return true;
         }
-        if (fields->trick_wait > 0.0f || !api->players->lockon_target(pl, nullptr)) return false;
-        set_atck_id(pl, trick::kIdAirTrick);
-        api->players->set_action(pl, trick::kActAirTrick);
-        return true;
+        if (fields->trick_wait > 0.0f) return false;
+        if (void* target = api->players->lockon_target(pl, nullptr)) {
+            // SE checkAtckSub 'S': a Grim Grip (uStageSetSnatch) as the target is the Grim Trick (84, action 37)
+            const bool grip = api->version >= 30 && api->game->is_kind_of(target, "uStageSetSnatch");
+            set_atck_id(pl, grip ? trick::kIdGrimTrick : trick::kIdAirTrick);
+            api->players->set_action(pl, grip ? trick::kActGrimTrick : trick::kActAirTrick);
+            return true;
+        }
+        return false;
     case trick::kIdTrickUpLock:
         // back then forward is Trick Forward (the air trick row, after this one): command 7 also sees the forward half
         // (the user, 2026-12-07: "back+forward trick tends to get eaten by trick up")
