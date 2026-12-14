@@ -27,6 +27,11 @@ DMC5's delays, his SE HUD and his sounds. Concentration is dropped (the user). F
   nativePC>` (Round Trip's blade group in `pl030Shl.col`) and `tools\patch_atk.py <game nativePC> <out nativePC>` (the
   human Rapid Slash's normal hits and marks in `pl030.atk` / `pl030Shl.atk`), then `tools\add_dmc5_hits.py <game
   nativePC> <out nativePC>` (the DMC5 moves' entries, groups and rows). All are idempotent.
+- **Release package:** `python tools\make_package.py <out folder> [--build] [--zip] [--compare <a nativePC>]` rebuilds
+  everything above from its sources (Albam's conversion and HUD, se_movedef.py's MoveDef files, this repo's nativePC,
+  the cancel scripts, the collision patches, the DLL) into `<out>\nativePC` + `<out>\plugins\vergil.dll`, with a
+  README.txt, a manifest (md5 per file) and with `--zip` a zip beside it. Unused converted files (SE's costumes,
+  shared collision, jump table) are left out. Check it against the test package with `--compare`.
 - Pick him for player 1 on the game's character prompt or in dmc4_hook's Plugins panel ("Player 1", saved as
   `character_p1` in dmc4_hook.cfg; dmc4_hook sdk/CharacterSelect), or start the game with `DMC4_PLAYER1=Vergil`
   (`DMC4_VERGIL_PLAYER1=1` still works; test runs, not saved).
