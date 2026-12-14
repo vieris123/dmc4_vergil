@@ -420,7 +420,8 @@ struct SwordFields {
     float dir[3];
     uint8_t phase;        // 1 aim, 2 fly, 3 stuck
     uint8_t index;
-    uint8_t pad[2];
+    uint8_t atk_entry;    // the hit's pl030Shl.atk entry, 0 = the single sword's (ss::kAtk); the air taunt's pulls
+    uint8_t fixed_dir;    // 1 = flies along `dir` as thrown, no aim (the air taunt)
 };
 
 struct FormFields {
@@ -636,6 +637,8 @@ void form_hit(dmc4_shell s, void* fp, const dmc4_shell_hit* h);
 void form_wall(dmc4_shell s, void* fp, const float*, const float*);
 void ss_update(void* pl, VergilFields* f);
 void ss_check_shot(void* pl, VergilFields* f);
+// a sword thrown at once from his frame's offset along `direction` (world, unit), hitting with pl030Shl.atk `atk_entry`
+void ss_throw(void* pl, const float offset[3], const float direction[3], int atk_entry);
 
 // ---- combob.cpp ----
 void mark_update(dmc4_shell s, void* fp, float dt);

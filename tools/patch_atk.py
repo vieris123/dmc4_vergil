@@ -21,6 +21,12 @@ conversion. Each edit sets fields, so running it on an already patched file chan
   stay SE's. The user (2026-12-13): "jdc needs more stopping power, it's failing to hover even frosts", "I meant
   raising the flinch value" (not lift).
 
+- pl030Shl.atk 24 (SE's "nouse"): the air taunt's thrown summoned swords (ours, the user 2026-12-14: "make it pull the
+  enemy like luci air throw"): the single sword's level-3 entry 34 with dmc4_hook's Lucifer air throw's hit (its pin
+  flags 8 | 0x10, mods/PinProperties.cpp: interrupt level 2, blown level 2, damage type B 8, knock direction 2), named
+  SS-taunt-pull. Knock direction 2 is dmc4_hook's own (mods/PullKnockback, sdk/KnockDirection): toward player 1.
+  The plugin's kThrowAtk (slots.cpp).
+
 Run it again after Albam re-converts either file (the game folder copy is overwritten by both).
 
     python patch_atk.py <game nativePC> <out nativePC>
@@ -38,6 +44,9 @@ REFLECT_HIT_STOP = 2   # a multi hit: Starfall's landing's 7 froze him on every 
 SHUFFLE_BLOWN_LEVEL, SHUFFLE_DAMAGE_TYPE_B = 3, 8   # Nero's RED-Surren_00 / _01
 HUMAN_MARK_ENTRY, HUMAN_MARK_SOURCE = 17, 49
 HUMAN_MARK_NAME = b"YAMATO-iai-hum"
+TAUNT_ENTRY, TAUNT_SOURCE = 24, 34
+TAUNT_NAME = b"SS-taunt-pull"
+LUCI_PULL = {"attack_lv_i": 2, "attack_lv_b": 2, "damage_type_b": 8, "blown_angle_type": 2}   # PinProperties detour5
 JUDGEMENT_CUT_INTERRUPT = {0: 2, 1: 2, 2: 2, 3: 3, 4: 3, 5: 3}   # entry -> interrupt level
 
 
@@ -92,6 +101,14 @@ def shell_edits(entries):
     target.damage_type_b = 0
     print("  pl030Shl %d: entry %d's values, blown level 0, damage type B 0 (damage %.0f, interrupt level %d)" % (
         HUMAN_MARK_ENTRY, HUMAN_MARK_SOURCE, target.damage, target.attack_lv_i))
+    source, target = entries[TAUNT_SOURCE], entries[TAUNT_ENTRY]
+    target.name_raw = TAUNT_NAME.ljust(len(source.name_raw), b"\0")
+    target.words = list(source.words)
+    target.ext_raw = source.ext_raw
+    for field, value in LUCI_PULL.items():
+        setattr(target, field, value)
+    print("  pl030Shl %d: entry %d's values (damage %.0f) with the Lucifer air throw's pull %s" % (
+        TAUNT_ENTRY, TAUNT_SOURCE, target.damage, LUCI_PULL))
     for index, interrupt_level in JUDGEMENT_CUT_INTERRUPT.items():
         entry = entries[index]
         print("  pl030Shl %d: interrupt level %d -> %d" % (index, entry.attack_lv_i, interrupt_level))

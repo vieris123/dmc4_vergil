@@ -53,12 +53,13 @@ void sword_update(dmc4_shell shell, void* fields_memory, float dt) {
     auto* sword = static_cast<SwordFields*>(fields_memory);
     switch (sword->phase) {
     case 1:   // aim, then the shot (setPhase 2): straight, no homing; its hit group lasts the flight
-        sword_aim(shell, sword);
+        if (!sword->fixed_dir) sword_aim(shell, sword);
         sword->frame -= dt;
         if (sword->frame <= 0.0f) {
             const float velocity[3] = {sword->dir[0] * ss::kSpeed, sword->dir[1] * ss::kSpeed, sword->dir[2] * ss::kSpeed};
             api->shells->set_velocity(shell, velocity, 1);
-            api->shells->set_collision(shell, ss::kCol[ss::kLv], ss::kAtk[ss::kLv], 9999.0f, 0);
+            api->shells->set_collision(shell, ss::kCol[ss::kLv], sword->atk_entry ? sword->atk_entry : ss::kAtk[ss::kLv],
+                                       9999.0f, 0);
             shell_fx(shell, 0x0E, true);   // the trail
             shell_sound_here(shell, sword->player, kSoundShot);
             sword->time = 0.0f;
@@ -119,6 +120,29 @@ void sword_wall(dmc4_shell shell, void* fields_memory, const float*, const float
     shell_fx(shell, 0x0F, false);   // setWallHit / setEfct: it breaks on the stage
     shell_sound_here(shell, static_cast<SwordFields*>(fields_memory)->player, kSoundBreak);
     api->shells->end(shell);
+}
+
+// a thrown sword (ours: the air taunt, slots.cpp): the single sword, appearing at `offset` in his frame (x right, y up, z
+// ahead) and flying at once along `direction`, no aim; its hit is pl030Shl.atk `atk_entry` on the single sword's group
+void ss_throw(void* player, const float offset[3], const float direction[3], int atk_entry) {
+    if (g_sword_cls < 0) return;
+    float pos[3];
+    offset_by_yaw(unit_pos(player), at<float>(player, pf::kRotNow), offset, pos);
+    const dmc4_shell shell = api->shells->spawn(g_sword_cls, player, pos, at<float>(player, pf::kRotNow));
+    if (!shell) return;
+    auto* sword = static_cast<SwordFields*>(api->shells->fields(shell));
+    sword->player = player;
+    sword->index = ss::kFirstIndex;
+    sword->phase = 1;
+    sword->frame = 0.0f;   // no wait: the first update shoots
+    sword->atk_entry = (uint8_t)atk_entry;
+    sword->fixed_dir = 1;
+    for (int axis = 0; axis < 3; ++axis) sword->dir[axis] = direction[axis];
+    api->shells->set_model(shell, ss::kModel);
+    api->shells->look_along(shell, sword->dir);
+    shell_fx(shell, 0x11, true);
+    shell_fx(shell, 0x0D, true);
+    play_sound(player, kBankStyle, kSoundAppear, nullptr, -1, pos);
 }
 
 // ---- the commands (form_inputs) ----

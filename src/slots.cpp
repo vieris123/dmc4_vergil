@@ -79,23 +79,85 @@ bool __fastcall before_action(void* pl, void*) {
     return call_player_slot<bool>(147, pl);
 }
 
-// ours (the user, 2026-12-14: "next is air taunt", then "should only keep the sword throw taunt"): DMC5's air sword
-// throw taunt (pl0800_Provoke_1_Air, pl030_dmc5.lmt block 6, MoveDef vergil_dmc5_air_taunt_1, attack 0x8E; the other one,
-// _2_Air, block 7, was dropped). DX9's taunt is ground only (uPlayer::checkProvoke 0x803E40 wants mActStat stand and
-// C_CHOUHATSU open; moveActProvoke ends in footwork), so a taunt press in the air starts it here: from a jump or a fall,
-// or from an air move whose taunt window (C_CHOUHATSU) is open. He floats down through it (a stage's own gravity doesn't
-// move him in an attack: the vertical speed is driven here). Not ported: the ground taunt's style / DT gain
-// (moveActProvoke's addComboGauge; no plugin call)
+// ours (the user, 2026-12-14: "next is air taunt", then "should only keep the sword throw taunt", then "add the
+// projectiles, fix the post-throw gravity and make it face lockon target"): DMC5's air sword throw taunt
+// (pl0800_Provoke_1_Air, pl030_dmc5.lmt block 6, MoveDef vergil_dmc5_air_taunt_1, attack 0x8E; the other one, _2_Air,
+// block 7, was dropped). DX9's taunt is ground only (uPlayer::checkProvoke 0x803E40 wants mActStat stand and C_CHOUHATSU
+// open; moveActProvoke ends in footwork), so a taunt press in the air starts it here: from a jump or a fall, or from an
+// air move whose taunt window (C_CHOUHATSU) is open. Until the throw he turns to the lock-on target while a lock-on is
+// held, else keeps his facing ("it should only turn to face the enemy when locked on, not straight up homing"). He hangs
+// until the throw (a stage's own gravity doesn't move him in an attack: the vertical speed is driven here), throws
+// kThrowCount summoned swords on the clip's release (its left hand fastest at frame 26: DMC5's dump, 1:1 in the LMT; the
+// count and the places are ours, no DMC5 source found) at a fixed angle (leaning toward a held lock-on target by up to
+// kThrowCone), kThrowPitch below his facing ("should fire at a
+// fixed angle"), whose hits pull the enemy toward him as dmc4_hook's Lucifer air throw's (pl030Shl.atk 24, knock type 2),
+// then falls with the player's gravity, which the fall after the move keeps. Not ported: the ground taunt's style / DT
+// gain (moveActProvoke's addComboGauge; no plugin call)
 constexpr uint32_t kAirTaunt = 0x8E;
-constexpr float kAirTauntGravity = -0.04f;   // cm a tick added a tick: a hang, then a slow float down (the 100-frame
-constexpr float kAirTauntMaxFall = 1.5f;     // cm a tick                    taunt plays out from a jump's height, ~1.5 m)
+constexpr float kAirTauntGravity = -0.04f;   // cm a tick added a tick until the fall: a hang
+constexpr float kAirTauntMaxFall = 1.5f;     // cm a tick
+constexpr float kAirTauntRelease = 26.0f;    // the throw
+constexpr float kAirTauntFall = 30.0f;       // the player's gravity from here, to his terminal speed
+constexpr int kParamDownMaxSpeed = 103;      // pl_param[103] mDownMaxSpd (-45; beowulf.cpp's too)
+constexpr int kThrowCount = 3;
+constexpr float kThrowOffsets[kThrowCount][3] = {{-45, 145, 45}, {-65, 125, 25}, {-80, 105, 5}};   // at his left hand
+constexpr float kThrowPitch = 0.43633231f;   // 25 deg below his facing
+constexpr int kThrowAtk = 24;                // pl030Shl.atk SS-taunt-pull (tools/patch_atk.py)
+constexpr float kThrowCone = 0.34906585f;    // 20 deg: with a lock-on held, each sword leans toward the target that far
+                                             // at most ("some slight tracking in a cone when locked on"); no homing
+
+// `fixed` turned toward `toward` (both unit), by at most `cone` radians, into `out` (unit)
+static void lean_into_cone(const float fixed[3], const float toward[3], float cone, float out[3]) {
+    float cosine = fixed[0] * toward[0] + fixed[1] * toward[1] + fixed[2] * toward[2];
+    cosine = cosine > 1.0f ? 1.0f : (cosine < -1.0f ? -1.0f : cosine);
+    const float angle = std::acos(cosine);
+    if (angle <= cone) { for (int axis = 0; axis < 3; ++axis) out[axis] = toward[axis]; return; }
+    // the part of `toward` square to `fixed`, then cos / sin of the cone along the two
+    float side[3];
+    for (int axis = 0; axis < 3; ++axis) side[axis] = toward[axis] - fixed[axis] * cosine;
+    const float side_length = length3(side);
+    if (side_length < 1e-5f) { for (int axis = 0; axis < 3; ++axis) out[axis] = fixed[axis]; return; }   // straight behind
+    for (int axis = 0; axis < 3; ++axis)
+        out[axis] = fixed[axis] * std::cos(cone) + side[axis] / side_length * std::sin(cone);
+}
 constexpr int kCancelTaunt = 5;              // mMotCncl[C_CHOUHATSU]
 void air_taunt_update(void* pl, VergilFields* fields) {
     const uint32_t attack = at<uint32_t>(pl, pf::kAtckId);
     if (in_action(pl, kActAttack) && attack == kAirTaunt) {
-        vel_y(pl) += kAirTauntGravity;
-        if (vel_y(pl) < -kAirTauntMaxFall) vel_y(pl) = -kAirTauntMaxFall;
-        acc_y(pl) = 0.0f;
+        const float now = frame(pl);
+        float target_yaw;
+        if (now < kAirTauntRelease && held_lockon_yaw(pl, &target_yaw)) rotate_request(pl, target_yaw, trick::kTurnLockOn);
+        if (now - delta(pl) < kAirTauntRelease && now >= kAirTauntRelease) {
+            const float yaw = at<float>(pl, pf::kRotNow);
+            const float direction[3] = {std::sin(yaw) * std::cos(kThrowPitch), -std::sin(kThrowPitch),
+                                        std::cos(yaw) * std::cos(kThrowPitch)};
+            float target[3];
+            const bool locked = api->players->lockon_current(pl, target) != 0;
+            for (const auto& offset : kThrowOffsets) {
+                float aimed[3] = {direction[0], direction[1], direction[2]};
+                if (locked) {
+                    float spawn[3], toward[3];
+                    offset_by_yaw(unit_pos(pl), yaw, offset, spawn);
+                    for (int axis = 0; axis < 3; ++axis) toward[axis] = target[axis] - spawn[axis];
+                    const float toward_length = length3(toward);
+                    if (toward_length > 1e-3f) {
+                        for (int axis = 0; axis < 3; ++axis) toward[axis] /= toward_length;
+                        lean_into_cone(direction, toward, kThrowCone, aimed);
+                    }
+                }
+                ss_throw(pl, offset, aimed, kThrowAtk);
+            }
+        }
+        if (now >= kAirTauntFall) {   // the attack doesn't integrate acc_y: his fall is driven here too
+            vel_y(pl) += fall_gravity(pl) * delta(pl);
+            const float terminal = pl_param(pl, kParamDownMaxSpeed, -45.0f);
+            if (vel_y(pl) < terminal) vel_y(pl) = terminal;
+            acc_y(pl) = fall_gravity(pl);   // kept by the fall after the move
+        } else {
+            vel_y(pl) += kAirTauntGravity;
+            if (vel_y(pl) < -kAirTauntMaxFall) vel_y(pl) = -kAirTauntMaxFall;
+            acc_y(pl) = 0.0f;
+        }
         return;
     }
     if (!pressed(pl, kBtnTaunt) || api->players->is_land(pl)) return;
