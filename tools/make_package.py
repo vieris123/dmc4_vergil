@@ -133,7 +133,9 @@ def write_readme(out, plugin_version, hook_version):
 Special Edition Vergil, playable: his model, moves, weapons (Yamato, Beowulf, Force Edge), summoned swords,
 Judgement Cut / Judgement Cut End, Devil Trigger, the Doppelganger, his HUD and sounds, plus moves from DMC5.
 
-Needs dmc4_hook with plugin support (plugin API 28 or later) and its MoveDef mod on.
+Needs dmc4_hook with plugin support (plugin API 31 or later for everything; he runs from 28, without his wall run
+below 29, the Grim Trick's grip points below 30 and the Flying Swallow's pass-through below 31) and its MoveDef
+mod on.
 
 Install
 -------
