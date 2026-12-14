@@ -164,8 +164,9 @@ void register_weapons() {
 }
 
 // each tick from slot 146: the Yamato (SE uPlWpVergilYamato::update 0x525650: the playing motion's first event table,
-// bits 10-11 = 2: the blade in his right hand (joint 150), 0 / 1 = in the sheath; bit 13: the sheath in his left hand
-// (153), else at the hip (151); DT's devil sword is a part of the DT models, devil.cpp dt_body_parts), Force Edge, and
+// bits 10-11 = 2: the blade in his right hand (joint 150), 0 / 1 = in the sheath; bit 13: the sheath on joint 153, else
+// on 151 (on his rig 151 = prop_l, a child of his left hand: his grip in every idle / walk / run block; 153 hangs off
+// joint 13 at his hip; Albam-side, 2026-12-14); DT's devil sword is a part of the DT models, devil.cpp dt_body_parts), Force Edge, and
 // what a change does (SE setupShortWeaponChange 0x4F84B0: the Judgement Cut's charge is dropped off the Yamato). They
 // are drawn with display_weapon's weapon.
 void place_weapons(void* pl, VergilFields* fields) {

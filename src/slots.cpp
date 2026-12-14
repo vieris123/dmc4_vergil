@@ -311,6 +311,7 @@ void __fastcall move_player_before(void* pl, void*) {
         fe_combo_b_steer(pl);
         starfall_reflect_update(pl, fields);
         air_taunt_update(pl, fields);
+        wall_run_update(pl, fields);
         bw_damage_update(pl, fields);
         bw_uv_update(pl, fields);
         motion_effects_update(pl, fields);

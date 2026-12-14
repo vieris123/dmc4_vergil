@@ -125,6 +125,7 @@ DMC4_PLUGIN_EXPORT int dmc4_plugin_init(const dmc4_api* host_api, dmc4_plugin* p
     register_dmc5();
     register_dodge();
     register_hud();
+    register_wall_run();
     api->players->add_input_tick(self, doppel_input, nullptr);   // the Doppelganger (doppel.cpp)
     api->players->camera_focus(self, doppel_camera_focus, nullptr);   // API 28: his camera keeps it in view (doppel.cpp)
     dmc4_shell_class form = {};

@@ -169,6 +169,23 @@ struct VergilFields {
     uint32_t reflect_shell;      // ... its hit (a shell following him), 0 = none
     uint8_t reflect_flight;      // ... ticks of his line
     uint8_t reflect_pad[3];
+    // his wall run (wallrun.cpp)
+    float wr_normal[3];          // the wall's normal (game axes, toward him)
+    float wr_point[3];           // a point on it
+    float wr_dir[3];             // his run along it (up it on a climb)
+    float wr_yaw;                // his facing on it
+    float wr_lost;               // frames since the casts last found it
+    float wr_sink;               // a sideways run's downward speed (cm a frame)
+    int8_t wr_block;             // the block of pl030_wallrun playing, -1 none
+    uint8_t wr_vertical;         // a climb
+    uint8_t wr_on_left;          // the wall on his model's +x side
+    uint8_t wr_pad;
+    float wr_swoop_time;         // the Flying Swallow (wallrun.cpp): ticks flown, its length in ticks, its dip's
+    float wr_swoop_length;       // starting speed down (cm a tick), its climb (cm a tick, the target's height over
+    float wr_swoop_dip;          // the length)
+    float wr_swoop_climb;
+    uint8_t wr_swoop_melee;      // melee held on every tick since the Flying Swallow started (its Rising Star follow-up)
+    uint8_t wr_pad2[11];
 };
 static_assert(sizeof(VergilFields) % 16 == 0, "keep the size a multiple of 16");
 
@@ -679,7 +696,9 @@ inline bool is_force_edge_attack(uint32_t id) { return id >= kIdFirst && id <= k
 void register_force_edge();   // its rows and ticks (plugin init)
 void fe_combo_b_steer(void* pl);   // forceedge.cpp: the B combo's spin steers
 void starfall_reflect_update(void* pl, VergilFields* fields);   // beowulf.cpp: the bounce follows its enemy
-void air_taunt_update(void* pl, VergilFields* fields);         // slots.cpp: DMC5's air taunts on a taunt press in the air
+void air_taunt_update(void* pl, VergilFields* fields);
+void wall_run_update(void* pl, VergilFields* fields);         // wallrun.cpp: his wall run on a jump press at a wall
+void register_wall_run();         // slots.cpp: DMC5's air taunts on a taunt press in the air
 // Round Trip (roundtrip.cpp)
 void register_round_trip();
 void register_drive();
