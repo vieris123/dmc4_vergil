@@ -227,12 +227,13 @@ constexpr int kParamFallGravity = 94,   // -1.5: what setActionFall's kFallGravi
 }
 // the interface's buttons (pf::kBtnOn / kBtnTrg / kBtnRel)
 enum Button : uint32_t {
-    kBtnMelee = 0x1, kBtnGun = 0x2, kBtnJump = 0x4, kBtnLockOn = 0x10, kBtnDevilTrigger = 0x40, kBtnSwordChange = 0x80,
+    kBtnMelee = 0x1, kBtnGun = 0x2, kBtnJump = 0x4, kBtnTaunt = 0x8, kBtnLockOn = 0x10, kBtnDevilTrigger = 0x40, kBtnSwordChange = 0x80,
     kBtnGunChange = 0x100, kBtnStyle = 0x200,
 };
 // his action numbers (pf::kAction): uPlayer's, then SE's own (his action table, slots.cpp kActions)
 enum Action : int {
-    kActFootwork = 1, kActJump = 6, kActFall = 11, kActAttack = 12, kActTaunt = 23,
+    kActFootwork = 1, kActJump = 6, kActJumpAir = 7, kActFall = 11, kActAttack = 12, kActSideJump = 18, kActTaunt = 23,
+    kActEnemyStep = 25,
     kActDtOn = 32, kActDtOnAir = 33, kActDtOff = 34,   // devil.cpp
     kActBwJump = 44, kActBwJumpAir = 45,               // beowulf.cpp
 };
@@ -675,6 +676,7 @@ inline bool is_force_edge_attack(uint32_t id) { return id >= kIdFirst && id <= k
 void register_force_edge();   // its rows and ticks (plugin init)
 void fe_combo_b_steer(void* pl);   // forceedge.cpp: the B combo's spin steers
 void starfall_reflect_update(void* pl, VergilFields* fields);   // beowulf.cpp: the bounce follows its enemy
+void air_taunt_update(void* pl, VergilFields* fields);         // slots.cpp: DMC5's air taunts on a taunt press in the air
 // Round Trip (roundtrip.cpp)
 void register_round_trip();
 void register_drive();

@@ -79,6 +79,34 @@ bool __fastcall before_action(void* pl, void*) {
     return call_player_slot<bool>(147, pl);
 }
 
+// ours (the user, 2026-12-14: "next is air taunt", then "should only keep the sword throw taunt"): DMC5's air sword
+// throw taunt (pl0800_Provoke_1_Air, pl030_dmc5.lmt block 6, MoveDef vergil_dmc5_air_taunt_1, attack 0x8E; the other one,
+// _2_Air, block 7, was dropped). DX9's taunt is ground only (uPlayer::checkProvoke 0x803E40 wants mActStat stand and
+// C_CHOUHATSU open; moveActProvoke ends in footwork), so a taunt press in the air starts it here: from a jump or a fall,
+// or from an air move whose taunt window (C_CHOUHATSU) is open. He floats down through it (a stage's own gravity doesn't
+// move him in an attack: the vertical speed is driven here). Not ported: the ground taunt's style / DT gain
+// (moveActProvoke's addComboGauge; no plugin call)
+constexpr uint32_t kAirTaunt = 0x8E;
+constexpr float kAirTauntGravity = -0.04f;   // cm a tick added a tick: a hang, then a slow float down (the 100-frame
+constexpr float kAirTauntMaxFall = 1.5f;     // cm a tick                    taunt plays out from a jump's height, ~1.5 m)
+constexpr int kCancelTaunt = 5;              // mMotCncl[C_CHOUHATSU]
+void air_taunt_update(void* pl, VergilFields* fields) {
+    const uint32_t attack = at<uint32_t>(pl, pf::kAtckId);
+    if (in_action(pl, kActAttack) && attack == kAirTaunt) {
+        vel_y(pl) += kAirTauntGravity;
+        if (vel_y(pl) < -kAirTauntMaxFall) vel_y(pl) = -kAirTauntMaxFall;
+        acc_y(pl) = 0.0f;
+        return;
+    }
+    if (!pressed(pl, kBtnTaunt) || api->players->is_land(pl)) return;
+    const int action = at<int>(pl, pf::kAction);
+    const bool airborne_idle = action == kActJump || action == kActJumpAir || action == kActFall || action == kActSideJump ||
+                               action == kActEnemyStep || action == kActBwJump || action == kActBwJumpAir;
+    const bool taunt_window = at<int>(pl, pf::kMotCncl + kCancelTaunt * 0x2C + 4) == 2;
+    if (!airborne_idle && !(action == kActAttack && taunt_window)) return;
+    api->players->set_action_atck(pl, kAirTaunt);
+}
+
 // 160 setProvokeMtn (SE 240): his taunts by style rank (bank 0 blocks 150-153, 158, 166)
 void __fastcall taunt(void* pl, void*) {
     VergilFields* fields = fields_of(pl);
@@ -220,6 +248,7 @@ void __fastcall move_player_before(void* pl, void*) {
         turn_grace_update(pl, fields);
         fe_combo_b_steer(pl);
         starfall_reflect_update(pl, fields);
+        air_taunt_update(pl, fields);
         bw_damage_update(pl, fields);
         bw_uv_update(pl, fields);
         motion_effects_update(pl, fields);

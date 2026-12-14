@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DMC5's air taunt 1 (pl0800_Provoke_1_Air, pl030_dmc5.lmt block 6, 100 frames): a taunt press in the air (slots.cpp
+     air_taunt_update starts it, taking the two in turn; DX9's taunt is ground only). He floats down through it (the
+     plugin drives his vertical speed); swords and tricks through it, the rest open from frame 30; ends on landing or
+     into the fall. Ours (the user, 2026-12-14: "next is air taunt"). -->
+<move name="vergil_dmc5_air_taunt_1" character="vergil" id="0x8E" version="2">
+  <lmt path="motion\pl030\pl030_dmc5" coat="motion\pl030_03\pl030_03_dmc5"/>
+  <stage name="taunt" block="6" ctn="0:10" attr="null_trans_off" interp="4" stop="true" land="none">
+    <status frame="0" value="jump"/>
+    <cancel frame="0" kind="open" categories="C_GUN"/>
+    <cancel frame="20" kind="buffer" categories="C_NORM0 C_COMMAND C_JUMP C_ALL"/>
+    <cancel frame="20" kind="open" categories="C_GUN"/>
+    <cancel frame="30" kind="open" categories="C_NORM0 C_COMMAND C_JUMP C_ALL C_GUN"/>
+    <next on="landing" to="exit"/>
+    <next on="motion_end" to="exit"/>
+  </stage>
+</move>
