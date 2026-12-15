@@ -121,6 +121,14 @@ static void lean_into_cone(const float fixed[3], const float toward[3], float co
         out[axis] = fixed[axis] * std::cos(cone) + side[axis] / side_length * std::sin(cone);
 }
 constexpr int kCancelTaunt = 5;              // mMotCncl[C_CHOUHATSU]
+constexpr int kCancelTrick = 6;              // mMotCncl[C_GUN]: his trick window
+// ours (tester feedback via the user, 2026-12-15: "Air Taunt requires Vergil to have an idle status, hence why I had to
+// Enemy Step"): the converted air moves never open C_CHOUHATSU, so an air move also takes the taunt wherever its trick
+// window is open (mStat 2 with the cancel gate on, as the style + melee cancels in drive.cpp)
+static bool air_move_cancel_open(void* pl) {
+    const auto window_open = [pl](int category) { return at<int>(pl, pf::kMotCncl + category * 0x2C + 4) == 2; };
+    return window_open(kCancelTaunt) || (at<uint8_t>(pl, pf::kCancelGate) && window_open(kCancelTrick));
+}
 void air_taunt_update(void* pl, VergilFields* fields) {
     const uint32_t attack = at<uint32_t>(pl, pf::kAtckId);
     if (in_action(pl, kActAttack) && attack == kAirTaunt) {
@@ -164,8 +172,7 @@ void air_taunt_update(void* pl, VergilFields* fields) {
     const int action = at<int>(pl, pf::kAction);
     const bool airborne_idle = action == kActJump || action == kActJumpAir || action == kActFall || action == kActSideJump ||
                                action == kActEnemyStep || action == kActBwJump || action == kActBwJumpAir;
-    const bool taunt_window = at<int>(pl, pf::kMotCncl + kCancelTaunt * 0x2C + 4) == 2;
-    if (!airborne_idle && !(action == kActAttack && taunt_window)) return;
+    if (!airborne_idle && !(action == kActAttack && air_move_cancel_open(pl))) return;
     api->players->set_action_atck(pl, kAirTaunt);
 }
 
@@ -324,7 +331,6 @@ void __fastcall move_player_before(void* pl, void*) {
         else if (in_action(pl, kActAttack) && (atck == fe::kIdDrive || atck == fe::kIdOverDrive)) fields->rt_drive_hold = 1;
         same_time_push(pl, fields);
         fe_charge_fx_update(pl, fields);
-        trick_lag_update(pl, fields);
         dt_update(pl, fields);
         doppel_update(pl, fields);
     }

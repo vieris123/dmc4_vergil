@@ -334,6 +334,9 @@ constexpr int kReflectColGroup = 0, kReflectAtk = 18;
 constexpr int kReflectStartup = 1;           // ticks on the floor before the take-off: one, to read the enemy's knock
 constexpr int kReflectHitDelay = 6;          // flight ticks before the first hit (the user: "delay the hitbox start" so the
                                              // enemy gets some air time)
+// ours (the user, 2026-12-15: "add after images to beowulf wall attacks"): the wall bounce's flight and the wall dive
+// drop an afterimage every kWallAfterimageTicks, as the Flying Swallow (wallrun.cpp kSwoopAfterimageTicks)
+constexpr int kWallAfterimageTicks = 3;
 constexpr int kReflectHitInterval = 4;      // ticks between its hits (each a new group: the user, "should do a multi hit")
 constexpr float kReflectShellHeight = 80.0f; // the hit's centre over his feet
 constexpr uint16_t kReflectLetGo = 0xFFFF;   // reflect_ticks once the held pose plays on
@@ -350,6 +353,7 @@ void starfall_tick(void* player, uint32_t) {
         fields->bw_just = 0;
         fields->bw_charging = 0;
         fields->bw_hit = 0;
+        fields->bw_dive_afterimage = 0;
         set_jump_stat(player, false);
         play(player, 0x30C, 4, 3.0f, fields->bw_wall_dive ? kStarfallDiveFrame : 0.0f);
         player_fx_reg(player, kFxListDiveGlow, kFxBeowulfGlow);
@@ -370,6 +374,7 @@ void starfall_tick(void* player, uint32_t) {
         float target[3];
         const uint8_t wall = fields->bw_wall_dive;
         fields->bw_wall_dive = 0;
+        fields->bw_dive_afterimage = wall ? 1 : 0;
         const bool aimed = wall ? wall == 2 && api->players->lockon_current(player, target) != nullptr
                                 : api->players->lockon_target(player, target);
         if (aimed) {
@@ -392,7 +397,12 @@ void starfall_tick(void* player, uint32_t) {
     }
     case 2:
         api->players->calc_speed_xz(player, at<float>(player, pf::kJumpAng));
+        if (fields->bw_dive_afterimage) {   // a wall dive: an afterimage on its first tick and every few after
+            if ((fields->bw_dive_afterimage - 1) % kWallAfterimageTicks == 0) api->players->afterimage(player);
+            if (fields->bw_dive_afterimage < 0xFF) ++fields->bw_dive_afterimage;
+        }
         if (!landed(player)) break;
+        fields->bw_dive_afterimage = 0;
         set_land_stat(player, true);
         clear_speed(player);
         at<float>(player, pf::kMoveVel) = 0.0f;
@@ -1204,6 +1214,7 @@ void starfall_reflect_update(void* player, VergilFields* fields) {
         face(player, std::atan2(fields->reflect_step[0], fields->reflect_step[2]));
         set_jump_stat(player, false);
         player_fx_path(player, kReflectTrailPath, kFxBeowulfGlow);   // the trail, ended with the flight
+        if (fields->reflect_wall) api->players->afterimage(player);   // off a wall: the first afterimage at the take-off
         if (g_reflect_cls >= 0 && !fields->reflect_shell) {
             const float centre[3] = {position[0], position[1] + kReflectShellHeight, position[2]};
             const dmc4_shell shell = api->shells->spawn(g_reflect_cls, player, centre, at<float>(player, pf::kRotNow));
@@ -1212,6 +1223,7 @@ void starfall_reflect_update(void* player, VergilFields* fields) {
         for (int axis = 0; axis < 3; ++axis) fields->reflect_from[axis] = enemy[axis];
     } else if (tick - kReflectStartup <= fields->reflect_flight) {   // the flight
         const int flown = tick - kReflectStartup;
+        if (fields->reflect_wall && flown % kWallAfterimageTicks == 0) api->players->afterimage(player);   // off a wall
         if (fields->reflect_shell && flown >= kReflectHitDelay && (flown - kReflectHitDelay) % kReflectHitInterval == 0)   // the multi hit
             api->shells->set_collision(fields->reflect_shell, kReflectColGroup, kReflectAtk, (float)kReflectHitInterval, 1);
         // tracking: the line turns part of the way toward where the enemy leads to now, at the same speed, until he is past

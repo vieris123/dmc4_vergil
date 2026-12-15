@@ -59,6 +59,12 @@ constexpr int kSwoopCutHold = 15;
 bool swoop_key(uint32_t motion) {
     return motion == kJdcKeyDive || motion == kJdcKeySlash || motion == kJdcKeyFall;
 }
+// the same hold out of a trick's start and arrival (0x500 / 0x501 / 0x502: the air trick, the Grim Trick, the side and
+// forward tricks; not Trick Down's 0x504-0x506). The user, 2026-12-15: tapping attack right after a trick gave a cut
+// instead of the attack, so reversals failed; the tap is now the attack's, buffered by 0x500 (tools/make_chartbl.py)
+bool trick_key(uint32_t motion) {
+    return motion == (uint32_t)trick::kAirStart || motion == (uint32_t)trick::kAirLand || motion == (uint32_t)trick::kAirAir;
+}
 
 // the action / attack / motion changes since last tick (SE postSetActionAtck / postSetMotion), whatever weapon he holds:
 // a switch back to the Yamato then sees no stale change. Returns whether he is in a cut
@@ -169,7 +175,7 @@ void ds_charge(void* pl, VergilFields* f, uint32_t motion, uint32_t action, bool
         if (!keep) ds_reset(f);
         return;
     }
-    if (swoop_key(motion) && melee.ended_hold < kSwoopCutHold) {   // a tap: no cut, the chance stays for a real hold
+    if ((swoop_key(motion) || trick_key(motion)) && melee.ended_hold < kSwoopCutHold) {   // a tap: no cut, the chance stays for a real hold
         f->ds_tame_time = 0.0f;
         f->ds_just_time = 0.0f;
         f->ds_enable_seq = 1;   // (a short hold over the just frame had used it up)

@@ -21,13 +21,6 @@ void* held_lockon_target(void* player, float point[3]) {
     return api->players->lockon_current(player, point);
 }
 
-// the trick's aim: SE's is the target's lock-on point every tick; ours trails it (trick_lag_update)
-bool lagged_point(VergilFields* fields, void* target, float out[3]) {
-    if (!target || fields->lag_target != target) return false;
-    std::memcpy(out, fields->lag_point, sizeof fields->lag_point);
-    return true;
-}
-
 // a trick's step along `yaw`: in the air at his height (no gravity, as the air trick hangs), on the ground along the
 // floor with the ground snap
 void trick_move(void* player, bool air, float yaw) {
@@ -42,22 +35,6 @@ void trick_move(void* player, bool air, float yaw) {
 }
 }
 
-// every tick (slots.cpp move_player_before): the lock-on target's trailing position, reset when the target changes
-void trick_lag_update(void* pl, VergilFields* f) {
-    float target_point[3];
-    // the held target, read only (API 19): lockon_target asks the game's getLockOnTarget(1, ...), which picks a target
-    // as a side effect; every tick without lock-on it broke Trick Up (2026-12-06), with lock-on held the target switch
-    // while moving (the user, 2026-12-12: "you can't switch locked on enemy while moving")
-    void* target = lock_held(pl) ? held_lockon_target(pl, target_point) : nullptr;
-    if (!target || target != f->lag_target) {
-        f->lag_target = target;
-        if (target) std::memcpy(f->lag_point, target_point, sizeof f->lag_point);
-        return;
-    }
-    const float share = 1.0f - std::pow(trick::kLagKeep, delta(pl));
-    for (int axis = 0; axis < 3; ++axis) f->lag_point[axis] += (target_point[axis] - f->lag_point[axis]) * share;
-}
-
 // cAirTrickCtrl::updateTargetPos: the arrival point, every tick of the warp. The aim follows the trick's target while the
 // game's lock-on (getLockOnTarget, as SE's) still gives it, and stays where it was when it doesn't. The warp lasts a few
 // frames, so asking the game here doesn't keep the player from switching targets. The side offset is fixed on the first
@@ -66,7 +43,7 @@ void trick_lag_update(void* pl, VergilFields* f) {
 void trick_point(void* pl, VergilFields* f, bool first, float out[3]) {
     float target_point[3];
     if (f->trick_target && api->players->lockon_target(pl, target_point) == f->trick_target)
-        if (!lagged_point(f, f->trick_target, f->trick_point)) std::memcpy(f->trick_point, target_point, sizeof target_point);
+        std::memcpy(f->trick_point, target_point, sizeof target_point);
     const float* position = unit_pos(pl);
     const float* point = f->trick_point;
     const float to_point[3] = {point[0] - position[0], point[1] - position[1], point[2] - position[2]};
@@ -97,12 +74,15 @@ void air_trick(void* pl) {   // action 36, SE moveAct_AirTrick_Normal 0x4D2530
     case 0: {
         play(pl, trick::kAirStart, 4, 3.0f);
         set_atck_id(pl, 0);
+        // SE clears the buffered attack as the warp starts; ours here, at the trick's start, so the move before it still
+        // leaves nothing behind but a press in the wind-up stays buffered through the warp (0x500 buffers melee / command
+        // / jump / C_ALL, tools/make_chartbl.py; the user, 2026-12-15: reversals out of the neutral trick)
+        at<uint32_t>(pl, pf::kYoyaku) = 0;
         f->trick_target = api->players->lockon_target(pl, f->trick_point);   // the move's start: the game picks
         if (!f->trick_target) {
             footwork_or_fall(pl, 10.0f);
             return;
         }
-        lagged_point(f, f->trick_target, f->trick_point);
         trick_point(pl, f, true, arrival);
         f->trick_yaw = api->players->target_angle(pl, f->trick_point);
         rotate_request(pl, f->trick_yaw, trick::kTurnStart);
@@ -126,7 +106,6 @@ void air_trick(void* pl) {   // action 36, SE moveAct_AirTrick_Normal 0x4D2530
         const float* position = unit_pos(pl);
         // checkSetGround: a target he stands level with (the point, 150 cm below its lock-on point, within 200 cm)
         const bool to_ground = landed(pl) && std::fabs(arrival[1] - position[1]) < trick::kGroundY;
-        at<uint32_t>(pl, pf::kYoyaku) = 0;
         at<float>(pl, pf::kMoveVel) = dist_xz(position, arrival) / trick::kWarpFrame;
         at<float>(pl, pf::kMoveAcc) = 0.0f;
         if (to_ground) snap(pl);

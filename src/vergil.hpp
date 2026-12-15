@@ -120,9 +120,7 @@ struct VergilFields {
     uint8_t bw_charging;         // a Beowulf charge loop is on (its gauntlet glow scrolls at the level's speed)
     uint8_t jce_pad[5];
     float bw_uv[4];              // the gauntlet glow materials' scroll (SE mBW_UVanimMaterial[0-3]'s frame / 400)
-    // ours: the lock-on target's position trailing the real one (tricks.cpp trick_lag_update), where the air trick aims
-    void* lag_target;            // the target lag_point follows (reset to its position when the target changes)
-    float lag_point[3];
+    uint8_t lag_spare[16];       // free (the trailing trick aim's target and point, reverted 2026-12-15)
     // Devil Trigger (devil.cpp; SE mDevilType / mDevilTypeReq / mChgDevilTypeTimer / mReserveDevilTrigger / mDevilEffectFix)
     uint8_t dt_type;             // the form shown: 0 human, 1 NORMAL (pl032), 2 GENUINE (pl033, with Beowulf)
     uint8_t dt_req;              // the form asked for; isDevilTrigger (slot 134) = dt_req != 0
@@ -163,7 +161,8 @@ struct VergilFields {
     void* reflect_target;        // Starfall's bounce: the enemy its landing kick hit, followed (beowulf.cpp)
     uint16_t reflect_ticks;      // ... its ticks so far (0xFFFF: the held pose let go)
     uint8_t reflect_held;        // ... its kick pose is held
-    uint8_t tick_pad[5];
+    uint8_t bw_dive_afterimage;  // Starfall off a wall run (wall_dive): its dive's ticks + 1 for the afterimages, 0 = none
+    uint8_t tick_pad[4];
     float reflect_from[3];       // ... the enemy's position its first tick (its velocity from the second)
     float reflect_step[3];       // ... his straight line: cm a tick
     uint32_t reflect_shell;      // ... its hit (a shell following him), 0 = none
@@ -293,9 +292,8 @@ struct SeWindow { uint16_t motion; uint8_t bit; uint16_t work; uint16_t from, to
 
 // rPlayerParamVergil::mAirTrick (SE chartbl\pl030param; Vibed/RE/pl030param_fields.json), as constants for now
 namespace trick {
-// ours (the user, 2026-12-06: "lag behind enemy's position a bit for more interesting positioning"): the air trick aims
-// at a point that follows the lock-on target at this share a tick, about kLagKeep / (1 - kLagKeep) ticks behind a moving one
-constexpr float kLagKeep = 0.85f;
+// the air trick aims at the lock-on point every tick, as SE (a trailing aim, 2026-12-06, was reverted on the user's
+// request 2026-12-15)
 constexpr float kWarpFrame = 5.0f, kNextWait = 1.0f, kGroundY = 200.0f, kOffsetY = -150.0f, kOffsetZAir = 85.0f,
                 kLimitFrame = 20.0f;
 constexpr float kUpRange = 270.0f, kUpFrame = 2.0f, kUpStickMove = 30.0f, kUpAfterSpeedY = 18.0f, kUpAfterGravity = -0.1f;
@@ -590,7 +588,6 @@ float se_begin(uint32_t motion, uint8_t bit);
 
 // ---- tricks.cpp ----
 void trick_point(void* pl, VergilFields* f, bool first, float out[3]);
-void trick_lag_update(void* pl, VergilFields* f);
 // devil.cpp
 bool __fastcall dt_enabled(void*, void*);
 bool __fastcall is_devil_trigger(void* pl, void*);

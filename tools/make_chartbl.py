@@ -61,8 +61,26 @@ OVERRIDES = {
     # command, jump and C_ALL so a press during the warp comes out on landing (not the trick button: C_GUN would start a
     # trick at once, cutting the warp).
     0x506: {"runs": [[_ALL_OPEN, 51], [0, 1]]},
+    # The neutral trick's wind-up and warp 0x500 (also the Grim Trick's and the side / forward tricks' start; SE: shut)
+    # buffer the same way (the user, 2026-12-15: reversals out of the neutral trick, "attacks need normal attack
+    # buffering so reversal holds"): a press anywhere in the trick comes out as the arrival 0x501 / 0x502 opens, at its
+    # frame 0. The air trick clears the buffer on its first tick (tricks.cpp), and a cut out of 0x500-0x502 needs melee
+    # held 15 ticks (cut.cpp trick_key), so a tap stays the attack's (a tap had released a cut there, 2026-12-15)
+    0x500: {"runs": [[_WARP_BUFFER, 999]]},
     0x504: {"runs": [[_WARP_BUFFER, 999]]},
     0x505: {"runs": [[_WARP_BUFFER, 999]]},
+    # The air Judgement Cuts (the user, 2026-12-15: "extend the air jdc's window for buffering another move"): SE shuts
+    # melee and command through the normal cut's wind-up 0x117 and cut 0x118 (only the trick is open), and the just cut
+    # 0x127 buffers them only from frame 40 of 64. Ours: buffered from frame 0 (the trick as SE's), so a move pressed
+    # during the cut comes out where SE opens it (0x119's frame 4, 0x127's 60). A plain melee press still charges the
+    # next cut while the chain is possible (slots.cpp check_atck_sub), so in practice the directional moves buffer; a jump
+    # can't buffer across 0x118 -> 0x119 (a new motion clears C_JUMP's reserve), so only 0x127 buffers it
+    0x117: {"runs": [[_bits(norm0="buffer", command="buffer", gun="open"), 5], [_bits(norm0="buffer", command="buffer"), 1]]},
+    0x118: {"runs": [[_bits(norm0="buffer", command="buffer", gun="buffer"), 10],
+                     [_bits(norm0="buffer", command="buffer", gun="open"), 11], [_bits(norm0="buffer", command="buffer"), 1]]},
+    0x127: {"runs": [[_bits(norm0="buffer", command="buffer", jump="buffer", gun="open"), 59],
+                     [_bits(norm0="buffer", command="open", jump="buffer", gun="open"), 1],
+                     [_bits(norm0="open", command="open", jump="open", gun="open"), 4], [0, 1]]},
     # The air Judgement Cut's end 0x119 (the user, 2026-12-05: "weird cancel window that doesn't let you act out of it
     # quickly"): SE only buffers until frame 16 and shuts the trick (C_GUN), which the cut before it (0x118 from frame
     # 10, the just cut 0x127) had open, so the trick went open -> shut -> open. Ours = the ground end 0x116's windows:
@@ -98,6 +116,14 @@ EARLY_MAX = 15
 NO_EARLY = {0x114, 0x115, 0x116, 0x117, 0x118, 0x119, 0x126, 0x127}
 ALBAM = "E:/DMC mod stuffs/blender_addon/addons/albam"
 SE_CONVERT = "E:/DMC mod stuffs/se_convert/vergil"
+
+
+# Ours (the user, 2026-12-15: a directional move input near a trick's end, "drops into neutral fall"): SE shuts every
+# window on the trick arrivals' last frame (0x501 at 52, 0x502 at 42) and the air trick falls only at the motion's end
+# (tricks.cpp), so a tick could pass with everything shut: checkAtck from the trick (not an attack, no ActLimit 0x400)
+# needs a window (checkAtckCancel), so a press there was dropped and he fell. These keep their windows to the end; the
+# next action's motion resets them
+KEEP_OPEN_AT_END = {0x501, 0x502}
 
 
 def hit_frames():
@@ -267,6 +293,8 @@ def main(src, events, dst):
         if not g:
             print("%#05x: no SE events, left as it is" % motion)
             continue
+        if motion in KEEP_OPEN_AT_END and g["runs"] and g["runs"][-1][0] == 0:
+            g = {"runs": g["runs"][:-1]}
         early = []
         if motion not in OVERRIDES and motion not in NO_EARLY and motion in hits:
             g, early = buffer_from_hit(g, hits[motion])

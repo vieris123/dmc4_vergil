@@ -424,9 +424,18 @@ bool over_drive_possible(void* player, const VergilFields* fields) {
 
 namespace {
 
-// style + melee (one pressed this tick, the other held) in a grounded attack whose trick window (mMotCncl[C_GUN] mStat
-// 2, the cancel gate on) is open, with `weapon` in hand: Over Drive (Force Edge) / Kick 13 (Beowulf). Only Over Drive
-// needs the sword not thrown (Kick 13 used to be refused while it was out)
+// melee pressed at most kChordTicks ago and still held: a style press then joins it as style + melee. A longer hold is a
+// charge (Beowulf's, Round Trip's, a Judgement Cut's), and a trick out of a charge stays a trick (tester feedback via the
+// user, 2026-12-15: "if I hold a move charge and Trick while I charge, it triggers said move"). Melee pressed while
+// style is held (the game's own command 81, and the lock-off Drive spam tech) doesn't go through this
+constexpr uint8_t kChordTicks = 8;
+bool melee_fresh(void* player, const VergilFields* fields) {
+    return melee_held(player) && fields->ds_hold > 0 && fields->ds_hold <= kChordTicks;
+}
+
+// style + melee (one pressed this tick, the other held: melee only freshly) in a grounded attack whose trick window
+// (mMotCncl[C_GUN] mStat 2, the cancel gate on) is open, with `weapon` in hand: Over Drive (Force Edge) / Kick 13
+// (Beowulf). Only Over Drive needs the sword not thrown (Kick 13 used to be refused while it was out)
 bool trick_window_cancel(void* player, const VergilFields* fields, int weapon) {
     if (!in_action(player, kActAttack)) return false;
     if (weapon == wp::kForceEdge ? !over_drive_possible(player, fields) : held_weapon(player) != weapon) return false;
@@ -437,7 +446,8 @@ bool trick_window_cancel(void* player, const VergilFields* fields, int weapon) {
     // Rapid Slash (28 / DT 29, its MoveDef dashes and ends 0x82-0x85) at any point, its dash too (the user, 2026-12-05:
     // "cancelling in the middle of rapid slash"; every window is shut there)
     if (!cb::is_rapid_slash(atck) && (!at<uint8_t>(player, pf::kCancelGate) || at<int>(player, kMotCnclGunStat) != 2)) return false;
-    const bool input = (pressed(player, kBtnStyle) && melee_held(player)) || (pressed(player, kBtnMelee) && style_held(player));
+    const bool input = (pressed(player, kBtnStyle) && melee_fresh(player, fields)) ||
+                       (pressed(player, kBtnMelee) && style_held(player));
     return input && landed(player);
 }
 
@@ -497,7 +507,7 @@ void se_same_time_push(void* player, VergilFields* fields) {
         fields->push_timer = kPushWindow;
     }
     if (fields->push_timer <= 0.0f) return;
-    if (melee_held(player) && pressed(player, kBtnStyle) && landed(player)) {
+    if (melee_fresh(player, fields) && pressed(player, kBtnStyle) && landed(player)) {
         if (yamato_push && held_weapon(player) == wp::kYamato) {
             fields->push_timer = 0.0f;
             set_land_stat(player, true);

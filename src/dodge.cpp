@@ -39,7 +39,7 @@ uint32_t fields_checksum(void* player, const void* fields_memory, void* user) {
     (void)user;
     VergilFields copy;
     std::memcpy(&copy, fields_memory, sizeof copy);
-    copy.trick_target = copy.ds_target = copy.lag_target = copy.dg_clone = copy.reflect_target = nullptr;
+    copy.trick_target = copy.ds_target = copy.dg_clone = copy.reflect_target = nullptr;
     for (void*& hit : copy.last_hit) hit = nullptr;
     copy.rt_shell = 0;
     copy.serial = 0;
