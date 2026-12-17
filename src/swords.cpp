@@ -324,7 +324,8 @@ void ss_check_shot(void* player, VergilFields* fields) {
     // setPoseHold(SSword_PoseFrame), not during an attack (checkShot): his override (0x4E5B10) only on the ground, with
     // a lock-on turn of 0.419 rad a tick (at the shot: lockon_yaw may pick a target), then uPlayer's (0x9A0870): the gun
     // pose (mPose.stat = POSE_ST_GUN) held that long (its hold timer): his lock-on stance plays while he shoots
-    if (!in_action(player, kActAttack) && vel_y(player) <= 0.0f && api->players->is_land(player)) {
+    // ours (the user, 2026-12-17): only with the lock-on held; without it the gun pose made him strafe as if locked on
+    if (!in_action(player, kActAttack) && lock_held(player) && vel_y(player) <= 0.0f && api->players->is_land(player)) {
         float yaw;
         if (lockon_yaw(player, &yaw)) rotate_request(player, yaw, trick::kTurnLockOn);
         at<uint32_t>(player, pf::kPoseStat) = kPoseGun;
