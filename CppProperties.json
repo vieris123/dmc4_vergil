@@ -1,0 +1,18 @@
+{
+  "//": "Visual Studio Open Folder: IntelliSense with build.bat's settings (32-bit, C++20, dmc4_hook's plugin header and ImGui next to this repo)",
+  "configurations": [
+    {
+      "name": "x86-Release",
+      "inheritEnvironments": [ "msvc_x86" ],
+      "includePath": [
+        "${env.INCLUDE}",
+        "${workspaceRoot}\\src",
+        "${workspaceRoot}\\..\\dmc4_hook\\plugin_sdk\\include",
+        "${workspaceRoot}\\..\\dmc4_hook\\dependencies\\imgui"
+      ],
+      "defines": [ "WIN32", "_WINDOWS", "_WINDLL", "NDEBUG", "_MT", "_CRT_SECURE_NO_WARNINGS", "IMGUI_DISABLE_OBSOLETE_FUNCTIONS" ],
+      "compilerSwitches": "/std:c++20 /EHsc /MT",
+      "intelliSenseMode": "windows-msvc-x86"
+    }
+  ]
+}
