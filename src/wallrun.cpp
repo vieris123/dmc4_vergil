@@ -124,6 +124,7 @@ constexpr float kRisingStarCancels = 66.0f;
 // the slash flashes (801, 120 cm up, turned at random) every kSwoopFlashTicks
 constexpr float kSwoopAfterimageTicks = 3.0f;   // every tick was too dense (the user, 2026-12-14: "maybe sparser after images")
 constexpr float kSwoopFlashTicks = 2.0f;
+constexpr float kRisingStarPressFrom = 3.0f;   // the swoop's frames before a melee press counts for Rising Star
 constexpr uint16_t kWorkDashTrail = 807, kWorkDashFlash = 801;
 // its sounds (it had none: the dash motion 0x11D has no sound events; Rapid Slash's start 0x11C plays them): msse 411
 // sissou_lv1 = style request 231 (the dash) and 402 wp002 yamato woosh03 = style 222, both on the sword hand (joint
@@ -554,7 +555,9 @@ void wall_run_tick(void* pl, uint32_t) {
         // Rising Star takes a second melee press in the dive or its slash, before or after the hit (the user,
         // 2026-12-14: "flying swallow just defaults to rising star on hit now": melee held since the start was the
         // starting press still down when the dash's hit landed)
-        if (pressed(pl, kBtnMelee) && fields->wr_swoop_time > 0.0f) fields->wr_swoop_melee = 1;
+        // ...from its kRisingStarPressFrom-th frame (the user, 2026-12-17: a Rapid Slash away from the enemy into it
+        // set Rising Star off: its mashed presses landed in the swoop's first frames)
+        if (pressed(pl, kBtnMelee) && fields->wr_swoop_time >= kRisingStarPressFrom) fields->wr_swoop_melee = 1;
         if (rising_star_wanted(pl, fields)) { rising_star(pl, fields); break; }
         if (cut_begin(pl, fields)) break;
         if (landed(pl)) { api->players->set_action_land(pl); break; }

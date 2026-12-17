@@ -14,6 +14,7 @@ constexpr float kJitter = 15.0f;
 
 void ds_reset(VergilFields* f) {
     f->ds_update = f->ds_set_action = f->ds_just_release = f->ds_just_reserve = 0;
+    f->ds_cut_wait = 0;
     f->ds_enable_seq = 0;
     f->ds_just_right = 1;
     f->ds_just_time = f->ds_tame_time = f->ds_tame_window = 0.0f;
@@ -56,6 +57,20 @@ struct MeleeState {
 // rising star has no room to trigger"): out of it a cut wants melee held kSwoopCutHold ticks before the release; a tap
 // there is its Rising Star's (wallrun.cpp)
 constexpr int kSwoopCutHold = 15;
+// ours (the user, 2026-12-17: "can't release immediately off of enemy step"; SE lets a weapon-switch charge out through
+// a jump / enemy step): the cut starts from checkBeforeAction (slot 147), which the game runs only with the action's
+// cancel gate open, and the release request lasted one tick. In an enemy step's or a jump's first frames the gate is
+// shut, so the release was lost; out of attacks it now waits up to kCutWaitTicks for the gate
+constexpr uint8_t kCutWaitTicks = 30;
+// ours (the user, 2026-12-17: "should check for held (not hold start) melee during non-attack actions if yamato's
+// held"): in his jumps, falls and enemy steps a held melee charges and releases whatever motion plays. The windows
+// came only from SE's events on the motion, and a jump / step out of another weapon's move plays that weapon's
+// motions, which have none, so a weapon-switch charge never counted there (SE lets it out through them)
+bool airborne_move(uint32_t action) {
+    return action == (uint32_t)kActJump || action == (uint32_t)kActJumpAir || action == (uint32_t)kActFall ||
+           action == (uint32_t)kActSideJump || action == (uint32_t)kActEnemyStep || action == (uint32_t)kActBwJump ||
+           action == (uint32_t)kActBwJumpAir;
+}
 bool swoop_key(uint32_t motion) {
     return motion == kJdcKeyDive || motion == kJdcKeySlash || motion == kJdcKeyFall;
 }
@@ -125,7 +140,9 @@ bool ds_just_crossed(VergilFields* f, uint32_t motion, float now) {
 void ds_charge(void* pl, VergilFields* f, uint32_t motion, uint32_t action, bool cut, const MeleeState& melee, bool just) {
     const float now = frame(pl), rate = delta(pl);
     const bool keep = cut || f->ds_trick;   // a cut / a trick starts with melee up: ticks without it keep the charge
-    const bool normal = se_window(motion, 0x19, now) != nullptr, charge = se_window(motion, 0x1A, now) != nullptr;
+    const bool airborne = airborne_move(action);
+    const bool normal = airborne || se_window(motion, 0x19, now) != nullptr;
+    const bool charge = airborne || se_window(motion, 0x1A, now) != nullptr;
     const bool in_reserve = now >= f->ds_reserve_srt && f->ds_reserve_end >= now;
     f->ds_update = charge || normal || just || in_reserve;
     auto count_down = [rate](float& timer) { timer = timer - rate < 0.0f ? 0.0f : timer - rate; };
@@ -138,6 +155,10 @@ void ds_charge(void* pl, VergilFields* f, uint32_t motion, uint32_t action, bool
         f->ds_set_action = f->ds_just_release = 1;
         f->ds_just_reserve = f->ds_enable_seq = 0;
     }
+    if (f->ds_set_action && f->ds_cut_wait) {   // a release still waiting for checkBeforeAction (cut_begin clears it)
+        if (--f->ds_cut_wait == 0) ds_reset(f);
+        return;
+    }
     if (!f->ds_update) {
         if (!f->ds_enable_seq) ds_reset(f);
         return;
@@ -146,6 +167,9 @@ void ds_charge(void* pl, VergilFields* f, uint32_t motion, uint32_t action, bool
         int just_window = se_work(motion, 0x18);
         if (!just_window) just_window = (int)ds::kJustFrame;
         if (f->ds_tame_time <= 0.0f) f->ds_fx_wait = ds::kEffectTame;   // a new charge: the glow waits 5 frames
+        // ours (the user, 2026-12-17: "add a full charge for held charge without known start time during yamato
+        // frames"): a hold begun under Force Edge / Beowulf is charged in full once the Yamato is in hand
+        if (f->ds_foreign_hold && f->ds_tame_time < ds::kTameLoop) f->ds_tame_time = ds::kTameLoop;
         f->ds_tame_time += rate;
         if (!f->ds_enable_seq) {
             if (!f->ds_just_right || f->ds_tame_time < ds::kTameLoop || f->ds_interval > 0.0f) return;
@@ -195,6 +219,7 @@ void ds_charge(void* pl, VergilFields* f, uint32_t motion, uint32_t action, bool
     if (f->ds_just_time > 0.0f) just_release = true;
     f->ds_set_action = set;
     f->ds_just_release = just_release;
+    f->ds_cut_wait = set && action != (uint32_t)kActAttack ? kCutWaitTicks : 0;   // an attack's own windows decide there
     if (set || now < f->ds_reserve_srt || f->ds_reserve_end < now) {
         if (set || !keep) f->ds_enable_seq = 0;   // a cut's / trick's early tap leaves the chance open for the next press
         f->ds_tame_time = 0.0f;
@@ -216,9 +241,11 @@ void ds_update(void* pl, VergilFields* f) {
     // charge (Round Trip, Drive, Beowulf's), not a Judgement Cut. A switch already reset it (place_weapons); the
     // bookkeeping above stays current, so a switch back sees no stale release or motion change
     if (held_weapon(pl) != wp::kYamato) {
+        f->ds_foreign_hold = melee.held;   // a hold that outlasts the switch has no Yamato start time
         ds_reset(f);
         return;
     }
+    if (!melee.held) f->ds_foreign_hold = 0;
     ds_charge(pl, f, motion, action, cut, melee, just);
 }
 

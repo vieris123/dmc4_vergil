@@ -50,7 +50,9 @@ struct VergilFields {
     float cut_timer;
     uint32_t cut_count;
     uint8_t ds_held;          // melee was held last tick (a release seen after a hit stop, which skips slot 153)
-    uint8_t pad0[3];
+    uint8_t ds_cut_wait;      // ticks a released cut still waits for the move to let actions start (ours, cut.cpp)
+    uint8_t ds_foreign_hold;  // melee held since before the Yamato was in hand: its charge counts as full (ours, cut.cpp)
+    uint8_t pad0[1];
     float ds_prev_frame;      // the motion frame last tick (windows stepped over at high motion speed)
     uint8_t ds_trick;         // a trick (or its fall) is on: Judgement Cut releases count as from an attack (ours)
     uint8_t ds_hold;          // ticks melee has been held without a break (255 cap)
@@ -368,9 +370,14 @@ namespace ss {
 constexpr int kLv = 2;
 constexpr float kPos[7][3] = {{-60, 200, 50}, {-110, 150, 50}, {-80, 100, 50}, {80, 100, 50}, {110, 120, 50},
                               {60, 200, 50},  {0, 135, 150}};
-constexpr float kInterval[3] = {25, 18, 13}, kShotFrame = 12, kSpeed = 130, kRange[3] = {1000, 1600, 3200},
+// ours (the user's tester, 2026-12-17: "slightly faster fire rate"; then the user: "try 7f"): level 2's 13 -> 7 frames
+constexpr float kInterval[3] = {25, 18, 7}, kShotFrame = 12, kSpeed = 130, kRange[3] = {1000, 1600, 3200},
                 kStabFrame[3] = {180, 360, 720}, kIdleReset = 60, kPoseFrame = 25;
 constexpr int kStabMax = 4, kFirstIndex = 6;
+// ours (the same request: "more accurate"; SE flies straight at where the target was): the aim leads the target by its
+// speed over the aim frames (smoothed, capped: a target switch or a warp isn't a speed), and the flying sword turns up
+// to kHomingTurn degrees a frame toward it while it is within kHomingCone of the sword's heading
+constexpr float kLeadSmooth = 0.5f, kLeadMaxSpeed = 40.0f, kHomingTurn = 3.0f, kHomingCone = 60.0f;
 constexpr int kCol[3] = {6, 22, 23}, kAtk[3] = {9, 33, 34};   // Collision\pl030Shl groups / entries by level
 constexpr uint32_t kIdSword = 77;                             // his row 'M' (SE atckId)
 constexpr const char* kModel = "model\\game\\wp045\\wp045_01";
@@ -449,6 +456,10 @@ struct SwordFields {
     uint8_t index;
     uint8_t atk_entry;    // the hit's pl030Shl.atk entry, 0 = the single sword's (ss::kAtk); the air taunt's pulls
     uint8_t fixed_dir;    // 1 = flies along `dir` as thrown, no aim (the air taunt)
+    void* target;          // the enemy it aims at (lead and homing), null = none
+    float target_last[3];  // its lock-on point last tick
+    float target_speed[3]; // its smoothed speed, cm a frame
+    float target_offset[3];// its lock-on point less its centre, at the shot (homing aims at centre + this)
 };
 
 struct FormFields {
@@ -636,7 +647,7 @@ void player_fx(void* pl, int id);
 
 // ---- swords.cpp ----
 void ss_spot(void* pl, int i, float out[3]);
-void sword_aim(dmc4_shell s, SwordFields* w);
+void sword_aim(dmc4_shell shell, SwordFields* sword, float dt);   // dt 0 at the spawn
 // a shell aimed at `point` (NULL: along his facing): direction out, the shell turned to it (swords.cpp)
 void shell_aim_at(dmc4_shell shell, void* player, const float* point, float direction[3]);
 void sword_update(dmc4_shell s, void* fp, float dt);

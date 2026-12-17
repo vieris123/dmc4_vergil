@@ -44,16 +44,64 @@ void ss_spot(void* player, int index, float out[3]) {
 
 // calcVelocityForTarget 0x517B30: towards the lock-on (soft) target's point, else his facing. It asks the game's
 // getLockOnTarget on each tick of the aim, as SE's does (12 ticks a sword; no read-only soft target in the game)
-void sword_aim(dmc4_shell shell, SwordFields* sword) {
+void sword_aim(dmc4_shell shell, SwordFields* sword, float dt) {
     const LockPick target = lock_pick(sword->player, true, true);
-    shell_aim_at(shell, sword->player, target ? target.point : nullptr, sword->dir);
+    if (!target) {
+        sword->target = nullptr;
+        shell_aim_at(shell, sword->player, nullptr, sword->dir);
+        return;
+    }
+    // ours: the target's speed over the aim ticks, then the point it will be at when the sword gets there
+    if (target.unit == sword->target && dt > 0.0f) {
+        float speed[3];
+        for (int axis = 0; axis < 3; ++axis) speed[axis] = (target.point[axis] - sword->target_last[axis]) / dt;
+        if (length3(speed) > ss::kLeadMaxSpeed) for (float& value : speed) value = 0.0f;   // a warp, not a speed
+        for (int axis = 0; axis < 3; ++axis)
+            sword->target_speed[axis] += (speed[axis] - sword->target_speed[axis]) * ss::kLeadSmooth;
+    } else {
+        for (float& value : sword->target_speed) value = 0.0f;
+    }
+    sword->target = target.unit;
+    std::memcpy(sword->target_last, target.point, sizeof sword->target_last);
+    float shell_pos[3], aim_point[3];
+    api->shells->get_pos(shell, shell_pos);
+    float toward[3];
+    for (int axis = 0; axis < 3; ++axis) toward[axis] = target.point[axis] - shell_pos[axis];
+    const float flight = length3(toward) / ss::kSpeed + (sword->frame > 0.0f ? sword->frame : 0.0f);
+    for (int axis = 0; axis < 3; ++axis) aim_point[axis] = target.point[axis] + sword->target_speed[axis] * flight;
+    shell_aim_at(shell, sword->player, aim_point, sword->dir);
+}
+
+// ours: the flying sword turns toward its target by at most kHomingTurn degrees a frame, while the target is ahead
+void sword_home(dmc4_shell shell, SwordFields* sword, float dt) {
+    if (!sword->target || !alive_enemy(sword->target)) return;
+    float center[3], shell_pos[3], toward[3];
+    api->game->center(sword->target, center);
+    api->shells->get_pos(shell, shell_pos);
+    for (int axis = 0; axis < 3; ++axis) toward[axis] = center[axis] + sword->target_offset[axis] - shell_pos[axis];
+    const float distance = length3(toward);
+    if (distance < 1.0f) return;
+    for (float& value : toward) value /= distance;
+    float cosine = sword->dir[0] * toward[0] + sword->dir[1] * toward[1] + sword->dir[2] * toward[2];
+    cosine = cosine > 1.0f ? 1.0f : (cosine < -1.0f ? -1.0f : cosine);
+    const float angle = std::acos(cosine) * 57.29578f;
+    if (angle < 0.01f || angle > ss::kHomingCone) return;
+    const float share = ss::kHomingTurn * dt >= angle ? 1.0f : ss::kHomingTurn * dt / angle;
+    float heading[3];
+    for (int axis = 0; axis < 3; ++axis) heading[axis] = sword->dir[axis] + (toward[axis] - sword->dir[axis]) * share;
+    const float heading_length = length3(heading);
+    if (heading_length < 1e-3f) return;
+    for (int axis = 0; axis < 3; ++axis) sword->dir[axis] = heading[axis] / heading_length;
+    const float velocity[3] = {sword->dir[0] * ss::kSpeed, sword->dir[1] * ss::kSpeed, sword->dir[2] * ss::kSpeed};
+    api->shells->set_velocity(shell, velocity, 1);
+    api->shells->look_along(shell, sword->dir);
 }
 
 void sword_update(dmc4_shell shell, void* fields_memory, float dt) {
     auto* sword = static_cast<SwordFields*>(fields_memory);
     switch (sword->phase) {
     case 1:   // aim, then the shot (setPhase 2): straight, no homing; its hit group lasts the flight
-        if (!sword->fixed_dir) sword_aim(shell, sword);
+        if (!sword->fixed_dir) sword_aim(shell, sword, dt);
         sword->frame -= dt;
         if (sword->frame <= 0.0f) {
             const float velocity[3] = {sword->dir[0] * ss::kSpeed, sword->dir[1] * ss::kSpeed, sword->dir[2] * ss::kSpeed};
@@ -65,9 +113,17 @@ void sword_update(dmc4_shell shell, void* fields_memory, float dt) {
             sword->time = 0.0f;
             sword->max_time = ss::kRange[ss::kLv] / ss::kSpeed;
             sword->phase = 2;
+            if (sword->fixed_dir) {
+                sword->target = nullptr;
+            } else if (sword->target && alive_enemy(sword->target)) {   // homing aims at the same spot on it
+                float center[3];
+                api->game->center(sword->target, center);
+                for (int axis = 0; axis < 3; ++axis) sword->target_offset[axis] = sword->target_last[axis] - center[axis];
+            }
         }
         break;
     case 2:   // out of range: it vanishes
+        sword_home(shell, sword, dt);
         sword->time += dt;
         if (sword->time > sword->max_time) { shell_fx(shell, 0x10, false); api->shells->end(shell); }
         break;
@@ -257,7 +313,7 @@ void ss_check_shot(void* player, VergilFields* fields) {
         sword->phase = 1;
         sword->frame = ss::kShotFrame;
         api->shells->set_model(shell, ss::kModel);
-        sword_aim(shell, sword);
+        sword_aim(shell, sword, 0.0f);
         shell_fx(shell, 0x11, true);   // its aura (kept)
         shell_fx(shell, 0x0D, true);   // it appears
         play_sound(player, kBankStyle, kSoundAppear, nullptr, -1, pos);   // SE setPhase(PHASE_WAIT), where it appears

@@ -547,7 +547,29 @@ extern const uint32_t kTrickRows[5][14] = {
 // target (SE cLastAttackCtrl::add), then the base's. Called on the attacker with (its group, the struck group); the
 // struck actor is that group's collision manager's report actor (API 24 group_actor, as uActor::damagePreMessage
 // 0x4A7F30 reads it). Until 2026-12-05 this took the manager for the enemy, so last_hit never filled.
+// ours (the user, 2026-12-17: Rapid Slash away from an enemy beside him went into Rasen Tensho): the move's 0-damage carry
+// box (pl030.atk 36 YAMATO-sissou-c) touches enemies around him from its first frame, and any touch is the hit the dash's
+// <next hit> hands off to Rasen Tensho on. In the start and the dash a touch on an enemy not within kRapidSlashCone degrees
+// of his facing isn't passed to the base, so it doesn't count as the move's hit (the delay tried first, hit_from, couldn't
+// tell them apart: the touch comes in the start, before the dash; dropping 0-damage hits made Rasen wait for the blade,
+// which fired it far from the enemy)
+constexpr float kRapidSlashCone = 60.0f;
+bool rapid_slash_touch_behind(void* pl, void* enemy) {
+    if (!enemy || !in_action(pl, kActAttack)) return false;
+    const uint32_t attack = at<uint32_t>(pl, pf::kAtckId);
+    if (attack != 28 && attack != 29 && attack != 0x82 && attack != 0x84) return false;   // the starts and dashes
+    const float* own = unit_pos(pl);
+    const float* other = unit_pos(enemy);
+    const float toward_x = other[0] - own[0], toward_z = other[2] - own[2];
+    const float distance = std::sqrt(toward_x * toward_x + toward_z * toward_z);
+    if (distance < 1.0f) return false;
+    const float yaw = at<float>(pl, pf::kRotNow);
+    const float cosine = (toward_x * std::sin(yaw) + toward_z * std::cos(yaw)) / distance;
+    return cosine < std::cos(kRapidSlashCone * 0.017453293f);
+}
+
 void __fastcall hit_message(void* pl, void*, void* group, void* other) {
+    void* struck = other ? api->game->group_actor(other) : nullptr;
     if (VergilFields* fields = fields_of(pl)) {
         fields->bw_hit = 1;   // Beowulf's moves (SE mIsHitMessage): Straight's dash stops, Lunar Phase's hit effect
         void* enemy = other ? api->game->group_actor(other) : nullptr;
@@ -562,6 +584,7 @@ void __fastcall hit_message(void* pl, void*, void* group, void* other) {
             }
         }
     }
+    if (rapid_slash_touch_behind(pl, struck)) return;
     call_base_slot<void>(37, pl, group, other);
 }
 
